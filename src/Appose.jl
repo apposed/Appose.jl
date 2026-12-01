@@ -21,6 +21,12 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
        debug!, init!, env!, syntax!, get_var, put_var, call, proxy, WorkerProxy,
        ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
+       Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
+       Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap, activate,
+       pixi, python, groovy, java, service, appose_envs_dir, is_built, add_build_listener!,
+       conda!, pypi!, name!, base!, channels!, flags!, content!, file!, url!,
+       lock_content!, lock_file!, lock_url!, scheme!, bin_paths!, append_system_path!,
+       subscribe_progress!, subscribe_output!, subscribe_error!,
        SharedMemory, NDArray, bytes, array, dispose!,
        start_python_service, register_task!, lookup_task, execute!, handle_response!
 
@@ -29,12 +35,17 @@ using UUIDs
 using Mmap
 # TODO: Make into an extension package
 using CondaPkg
+using Downloads
+import pixi_jll
 
 include("types.jl")
 include("shm.jl")
 include("service.jl")
 include("syntax.jl")
 include("proxy.jl")
+include("scheme.jl")
+include("environment.jl")
+include("builder.jl")
 
 """
     start_python_service() -> Service
