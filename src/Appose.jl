@@ -5,7 +5,7 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
 
 using JSON
 using UUIDs
-using SharedArrays
+using Mmap
 # TODO: Make into an extension package
 using CondaPkg
 
@@ -367,47 +367,42 @@ function create_python_shared_memory(
         error("Unknown Appose Response: " * string(launch))
     end
 
-    name = result["shm"]["name"]
-    if Sys.isapple()
-        # macOS has no filesystem path for POSIX shared memory,
-        # so SharedArray cannot open it. Map it directly instead.
-        return posix_shm_array(dtype, "/" * name, size)
-    end
-    # TODO: Generalize to Windows
-    arr = SharedArray{dtype}(get_shared_memory_prefix() * name, size)
-    return arr
+    return attach_shared_memory(dtype, result["shm"]["name"], size)
 end
 
 """
-    posix_shm_array(T, name, dims)
+    attach_shared_memory(T, name, dims)
 
-Map the existing POSIX shared memory segment `name` (including the leading
-`/`) as an `Array{T}` of size `dims`. Used on macOS, where `shm_open` segments
-are not visible in the filesystem. The mapping is released when the array is
-garbage collected.
+Map the existing Python shared memory segment `name` (as reported by
+`SharedMemory.name`) as an `Array{T}` of size `dims`. The mapping is released
+when the array is garbage collected.
+
+Python's `multiprocessing.shared_memory` creates the segment differently per
+platform, and neither form is a file that `SharedArray(filename, ...)` can open
+on every platform:
+
+- POSIX: `shm_open("/<name>")`. This is a file under `/dev/shm` on Linux, but
+  has no filesystem entry on macOS.
+- Windows: a named file mapping (`CreateFileMapping` with a tag name).
+
+This is the same approach `SharedArrays` uses internally for its own segments.
 """
-function posix_shm_array(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
-    O_RDWR, PROT_RW, MAP_SHARED = 0x2, 0x3, 0x1
-    nbytes = sizeof(T) * prod(dims)
-    # The mode argument is ignored without O_CREAT, as in SharedArrays.jl.
-    fd = ccall(:shm_open, Cint, (Cstring, Cint, Cuint), name, O_RDWR, 0)
-    fd == -1 && systemerror("shm_open($name)", Libc.errno())
-    ptr = ccall(:mmap, Ptr{Cvoid}, (Ptr{Cvoid}, Csize_t, Cint, Cint, Cint, Int64),
-                C_NULL, nbytes, PROT_RW, MAP_SHARED, fd, 0)
-    ccall(:close, Cint, (Cint,), fd)  # the mapping stays valid after close
-    reinterpret(Int, ptr) == -1 && systemerror("mmap($name)", Libc.errno())
-    arr = unsafe_wrap(Array, Ptr{T}(ptr), dims)
-    finalizer(_ -> ccall(:munmap, Cint, (Ptr{Cvoid}, Csize_t), ptr, nbytes), arr)
-    return arr
-end
-
-function get_shared_memory_prefix()
-    if Sys.islinux()
-        return "/dev/shm/"
-    elseif Sys.iswindows()
-        return ""
-    elseif Sys.isunix()
-        return "/"
+function attach_shared_memory(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
+    @static if Sys.iswindows()
+        io = Mmap.Anonymous(name, false, false) # open existing, read-write
+        return Mmap.mmap(io, Array{T,N}, dims, Int64(0))
+    else
+        O_RDWR = Base.Filesystem.JL_O_RDWR
+        posix_name = "/" * name # Python's .name drops the leading slash
+        fd = @static if Sys.isapple()
+            # shm_open is variadic on macOS; the ABI requires declaring it so.
+            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t...), posix_name, O_RDWR, 0)
+        else
+            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t), posix_name, O_RDWR, 0)
+        end
+        systemerror("shm_open() failed for $posix_name", fd < 0)
+        io = Base.fdio(fd, true) # owns fd; closed on GC
+        return Mmap.mmap(io, Array{T,N}, dims, Int64(0); grow=false)
     end
 end
 
