@@ -337,6 +337,13 @@ function create_python_shared_memory(
     python_size = reverse(size)
     python_zeros = zero.(size)
 
+    # On Windows, a named file mapping disappears as soon as its last handle
+    # closes, and the worker drops finished tasks (and their SharedMemory)
+    # shortly after completion. Keep the segment alive in the worker so Julia
+    # can attach to it. POSIX segments persist independently of the handle.
+    keepalive = Sys.iswindows() ?
+        "import builtins; builtins.__dict__.setdefault('_appose_jl_shm', []).append(shm)" : ""
+
     # Indentation matters here
     python_command = """
     import appose
@@ -344,6 +351,7 @@ function create_python_shared_memory(
     data = appose.NDArray("$python_dtype", $python_size, shm)
     data.ndarray()[$python_zeros] = 123 # testing
     task.outputs["result"] = data
+    $keepalive
     """
     put!(input, appose_execute(python_command))
 
