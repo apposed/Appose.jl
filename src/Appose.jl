@@ -3,9 +3,9 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
 
 # We don't export Task, because that collides with Base.Task. Reference Appose.Task instead.
 
-using JSON3
+using JSON
 using UUIDs
-using SharedArrays
+using Mmap
 # TODO: Make into an extension package
 using CondaPkg
 
@@ -132,7 +132,7 @@ function start_python_service()::Service
             isempty(strip(l)) && continue
             local parsed
             try
-               parsed = JSON3.read(l)
+               parsed = JSON.parse(l)
             catch e
                println(stderr, "$e: Invalid read from python: $l")
                # TODO: python collects invalid lines for diagnostics
@@ -146,7 +146,7 @@ function start_python_service()::Service
     errormonitor(
         Threads.@spawn while true
         command = take!(input)
-        println(to_python, JSON3.write(command))
+        println(to_python, JSON.json(command))
         end
     )
     
@@ -164,8 +164,8 @@ function dispatch_loop!(svc::Service)
     while true
         local response, uuid
         try
-            response = take!(svc.output) # output is JSON3.Object
-            uuid = response[:task]
+            response = take!(svc.output) # output is JSON.Object
+            uuid = response["task"]
             if uuid === nothing
                 continue
             end            
@@ -239,12 +239,12 @@ function launch_python_apposed()
     end
     output = Channel()
     Threads.@spawn while true
-        push!(output, JSON3.read(readline(from_python)))
+        push!(output, JSON.parse(readline(from_python)))
     end
     input = Channel()
     Threads.@spawn while true
         command = take!(input)
-        println(to_python, JSON3.write(command))
+        println(to_python, JSON.json(command))
     end
     return (; input, output)
 end
@@ -264,7 +264,7 @@ end
 function handle_response!(task::Task, response)
     ## Route a single response by its type,
     ## Updates the task
-    rtype = get(response, :responseType, nothing)
+    rtype = get(response, "responseType", nothing)
     if rtype == nothing
         return
     end
@@ -273,7 +273,7 @@ function handle_response!(task::Task, response)
     elseif rtype=="UPDATE"
         ## TODO: python runs listeners
     elseif rtype=="COMPLETION"
-        d = get(response, :outputs, nothing)
+        d = get(response, "outputs", nothing)
         if !(d === nothing)
             lock(task.cv) do
                 for (key, value) in d
@@ -286,7 +286,7 @@ function handle_response!(task::Task, response)
         set_status!(task, COMPLETE)
     elseif rtype == "FAILURE"
         lock(task.cv) do         
-            task.error = String(get(response, :error, nothing))
+            task.error = String(get(response, "error", ""))
         end
         # Order matters: set_status! calls notify(task.cv),
         # so set all task non-statuses first.
@@ -337,6 +337,13 @@ function create_python_shared_memory(
     python_size = reverse(size)
     python_zeros = zero.(size)
 
+    # On Windows, a named file mapping disappears as soon as its last handle
+    # closes, and the worker drops finished tasks (and their SharedMemory)
+    # shortly after completion. Keep the segment alive in the worker so Julia
+    # can attach to it. POSIX segments persist independently of the handle.
+    keepalive = Sys.iswindows() ?
+        "import builtins; builtins.__dict__.setdefault('_appose_jl_shm', []).append(shm)" : ""
+
     # Indentation matters here
     python_command = """
     import appose
@@ -344,11 +351,12 @@ function create_python_shared_memory(
     data = appose.NDArray("$python_dtype", $python_size, shm)
     data.ndarray()[$python_zeros] = 123 # testing
     task.outputs["result"] = data
+    $keepalive
     """
     put!(input, appose_execute(python_command))
 
     # Handle LAUNCH message
-    launch = take!(output)::JSON3.Object
+    launch = take!(output)::JSON.Object
     if launch["responseType"] == "FAILURE"
         error("Appose Failure: " * launch["error"])
     elseif launch["responseType"] == "LAUNCH"
@@ -362,23 +370,47 @@ function create_python_shared_memory(
     if completion["responseType"] == "FAILURE"
         error("Appose Failure: " * completion["error"])
     elseif completion["responseType"] == "COMPLETION"
-        result = completion.outputs.result
+        result = completion["outputs"]["result"]
     else
         error("Unknown Appose Response: " * string(launch))
     end
 
-    # TODO: Generalize to Windows
-    arr = SharedArray{dtype}(get_shared_memory_prefix() * result.shm.name, size)
-    return arr
+    return attach_shared_memory(dtype, result["shm"]["name"], size)
 end
 
-function get_shared_memory_prefix()
-    if Sys.islinux()
-        return "/dev/shm/"
-    elseif Sys.iswindows()
-        return ""
-    elseif Sys.isunix()
-        return "/"
+"""
+    attach_shared_memory(T, name, dims)
+
+Map the existing Python shared memory segment `name` (as reported by
+`SharedMemory.name`) as an `Array{T}` of size `dims`. The mapping is released
+when the array is garbage collected.
+
+Python's `multiprocessing.shared_memory` creates the segment differently per
+platform, and neither form is a file that `SharedArray(filename, ...)` can open
+on every platform:
+
+- POSIX: `shm_open("/<name>")`. This is a file under `/dev/shm` on Linux, but
+  has no filesystem entry on macOS.
+- Windows: a named file mapping (`CreateFileMapping` with a tag name).
+
+This is the same approach `SharedArrays` uses internally for its own segments.
+"""
+function attach_shared_memory(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
+    @static if Sys.iswindows()
+        io = Mmap.Anonymous(name, false, false) # open existing, read-write
+        return Mmap.mmap(io, Array{T,N}, dims, Int64(0))
+    else
+        O_RDWR = Base.Filesystem.JL_O_RDWR
+        posix_name = "/" * name # Python's .name drops the leading slash
+        fd = @static if Sys.isapple()
+            # shm_open is variadic on macOS; the ABI requires declaring it so.
+            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t...), posix_name, O_RDWR, 0)
+        else
+            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t), posix_name, O_RDWR, 0)
+        end
+        systemerror("shm_open() failed for $posix_name", fd < 0)
+        io = Base.fdio(fd, true) # owns fd; closed on GC
+        return Mmap.mmap(io, Array{T,N}, dims, Int64(0); grow=false)
     end
 end
 

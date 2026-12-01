@@ -1,5 +1,4 @@
 using Appose
-using SharedArrays
 using Test
 using Random
 
@@ -104,7 +103,7 @@ end
             shared_arr = Appose.create_python_shared_memory(in, out, T, _size)
             @test size(shared_arr) == _size
             @test eltype(shared_arr) == T
-            @test typeof(shared_arr) == SharedArray{T, length(_size)}
+            @test typeof(shared_arr) == Array{T, length(_size)}
             @test first(shared_arr) == 123
         end
     end
