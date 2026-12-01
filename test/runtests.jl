@@ -149,3 +149,5 @@ end
     @test t.error == "Task forced to fail."
 end
 
+
+include("shm_tests.jl")

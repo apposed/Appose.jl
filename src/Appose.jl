@@ -1,5 +1,6 @@
 module Appose
-export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED, is_error, is_finished, wait_for, set_status!, Service, start_python_service, register_task!, lookup_task, execute!, dispatch_loop!, handle_response!, close!
+export SharedMemory, NDArray, bytes, array, dispose!,
+       TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED, is_error, is_finished, wait_for, set_status!, Service, start_python_service, register_task!, lookup_task, execute!, dispatch_loop!, handle_response!, close!
 
 # We don't export Task, because that collides with Base.Task. Reference Appose.Task instead.
 
@@ -8,6 +9,8 @@ using UUIDs
 using Mmap
 # TODO: Make into an extension package
 using CondaPkg
+
+include("shm.jl")
 
 @enum TaskStatus begin
     # Order / Int value is used for status priority sorting.
@@ -376,42 +379,6 @@ function create_python_shared_memory(
     end
 
     return attach_shared_memory(dtype, result["shm"]["name"], size)
-end
-
-"""
-    attach_shared_memory(T, name, dims)
-
-Map the existing Python shared memory segment `name` (as reported by
-`SharedMemory.name`) as an `Array{T}` of size `dims`. The mapping is released
-when the array is garbage collected.
-
-Python's `multiprocessing.shared_memory` creates the segment differently per
-platform, and neither form is a file that `SharedArray(filename, ...)` can open
-on every platform:
-
-- POSIX: `shm_open("/<name>")`. This is a file under `/dev/shm` on Linux, but
-  has no filesystem entry on macOS.
-- Windows: a named file mapping (`CreateFileMapping` with a tag name).
-
-This is the same approach `SharedArrays` uses internally for its own segments.
-"""
-function attach_shared_memory(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
-    @static if Sys.iswindows()
-        io = Mmap.Anonymous(name, false, false) # open existing, read-write
-        return Mmap.mmap(io, Array{T,N}, dims, Int64(0))
-    else
-        O_RDWR = Base.Filesystem.JL_O_RDWR
-        posix_name = "/" * name # Python's .name drops the leading slash
-        fd = @static if Sys.isapple()
-            # shm_open is variadic on macOS; the ABI requires declaring it so.
-            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t...), posix_name, O_RDWR, 0)
-        else
-            ccall(:shm_open, Cint, (Cstring, Cint, Base.Cmode_t), posix_name, O_RDWR, 0)
-        end
-        systemerror("shm_open() failed for $posix_name", fd < 0)
-        io = Base.fdio(fd, true) # owns fd; closed on GC
-        return Mmap.mmap(io, Array{T,N}, dims, Int64(0); grow=false)
-    end
 end
 
 function create_python_shared_memory(dtype, size)
