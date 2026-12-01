@@ -1,8 +1,27 @@
+"""
+    Appose
+
+Julia implementation of [Appose](https://apposed.org): interprocess
+cooperation with shared memory.
+
+The steps for using Appose are:
+
+1. Build an [`Environment`](@ref) with the dependencies you need.
+2. Create a [`Service`](@ref) linked to a *worker*, which runs in its own process.
+3. Execute scripts on the worker by creating [`task`](@ref)s.
+4. Receive status updates from the task asynchronously via [`listen!`](@ref) callbacks.
+"""
 module Appose
-export SharedMemory, NDArray, bytes, array, dispose!,
-       TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED, is_error, is_finished, wait_for, set_status!, Service, start_python_service, register_task!, lookup_task, execute!, dispatch_loop!, handle_response!, close!
 
 # We don't export Task, because that collides with Base.Task. Reference Appose.Task instead.
+export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED,
+       is_error, is_finished,
+       RequestType, ResponseType, TaskEvent, TaskException, is_terminal,
+       Service, task, start!, listen!, wait_for, cancel!, result, set_status!,
+       close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
+       debug!, init!, env!,
+       SharedMemory, NDArray, bytes, array, dispose!,
+       start_python_service, register_task!, lookup_task, execute!, handle_response!
 
 using JSON
 using UUIDs
@@ -10,211 +29,21 @@ using Mmap
 # TODO: Make into an extension package
 using CondaPkg
 
+include("types.jl")
 include("shm.jl")
+include("service.jl")
 
-@enum TaskStatus begin
-    # Order / Int value is used for status priority sorting.
-    INITIAL
-    QUEUED
-    RUNNING
-    COMPLETE
-    CANCELED
-    FAILED
-    CRASHED
-end
+"""
+    start_python_service() -> Service
 
-is_error(s::TaskStatus)::Bool = s in (CANCELED, FAILED, CRASHED)
-is_finished(s::TaskStatus)::Bool = s == COMPLETE || is_error(s)
-status_priority(s::TaskStatus)::Int = is_error(s) ? 4 : Int(s)
-
-
-mutable struct Task
-    ## An Appose *task* is an asynchronous operation performed by its
-    ## associated Appose *service*. It is analogous to an asyncio.Future.
-    ## This struct mirrors the python task in service.py.
-    # service
-    uuid::String
-    script::String
-    # queue
-    inputs::Dict{String, Any}
-    outputs::Dict{String, Any}
-    status::TaskStatus
-    error::Union{String, Nothing}
-    listeners::Vector{Function}
-    cv::Threads.Condition
-end
-
-function Task(script::String;
-              inputs::Dict{String, Any} = Dict{String, Any}(),
-              uuid::String = string(uuid4()))
-    Task(uuid, script, inputs, Dict{String, Any}(), INITIAL,
-         nothing, Function[], Threads.Condition())
-end
-
-## The Appose Service allows us to dispatch on the UUIDs of tasks,
-## and run tasks asychronously. This is important because the
-## worker can be multithreaded.
-mutable struct Service
-    ## An Appose *service* provides access to a linked Appose *worker* running
-    ## in a different process. Using the service, programs create Appose *tasks*
-    ## that run asynchronously in the worker process, which notifies the
-    ## service of updates via communication over pipes (stdin and stdout).
-    process::Base.Process
-    input::Channel
-    output::Channel
-    tasks::Dict{String, Task}
-    tasks_lock::ReentrantLock
-    listener_task::Union{Base.Task, Nothing}
-end
-
-function Service(process::Base.Process, input::Channel, output::Channel)
-    Service(process, input, output, Dict{String, Task}(), ReentrantLock(), nothing)
-end
-
-function set_status!(t::Task, s::TaskStatus)
-    lock(t.cv) do
-        t.status = s
-        if is_finished(s)
-            notify(t.cv; all=true)
-        end
-    end
-end
-
-function wait_for(t::Task)::Task
-    ## Waits for this task to complete.
-    ## Returns this task for method chaining.
-    ## [TODO] Raises error if task fails, is canceled, or crashes.
-    lock(t.cv) do
-        while !is_finished(t.status)
-            wait(t.cv)
-        end
-        if t.status != COMPLETE && is_error(t.status)
-            #raise_error
-        end
-    end
-    return t
-end
-
-function listen!(t::Task, listener::Function)
-    # Registers a callback to be notified when task updates status.
-    lock(t.cv) do
-        if t.status != INITIAL
-            error("In Appose.listen!: Attempting to add listener while Appose Task is not in INITIAL state")
-        else
-            push!(t.listeners, listener)
-        end
-    end
-end
-
+Start a Python worker in this package's CondaPkg environment,
+which must provide the `appose` Python package.
+"""
 function start_python_service()::Service
+    env = CondaPkg.withenv(() -> Dict{String, String}(ENV))
     python_command = "import appose.python_worker; appose.python_worker.main()"
-    to_python = Pipe()
-    from_python = Pipe()
-    err_python = Pipe()
-    p = CondaPkg.withenv() do
-        pl = pipeline(
-            `python -c $python_command`,
-            stdin=to_python,
-            stdout=from_python,
-            stderr=err_python
-        )
-        p = run(pl, wait=false)
-    end
-    
-    # python stderr to Julia stderr
-    errormonitor(
-        Threads.@spawn while !eof(err_python)
-        println(stderr, readline(err_python))
-        end
-    )
-    
-    output = Channel()  # __Claude recommended Channel{Any}(32), but I don't understand why.
-    errormonitor(
-        Threads.@spawn while !eof(from_python)
-            l = readline(from_python)
-            isempty(strip(l)) && continue
-            local parsed
-            try
-               parsed = JSON.parse(l)
-            catch e
-               println(stderr, "$e: Invalid read from python: $l")
-               # TODO: python collects invalid lines for diagnostics
-               continue
-            end
-            push!(output, parsed)
-        end
-    )
-    
-    input = Channel()
-    errormonitor(
-        Threads.@spawn while true
-        command = take!(input)
-        println(to_python, JSON.json(command))
-        end
-    )
-    
-    svc = Service(p, input, output)
-    lt = errormonitor(
-        Threads.@spawn dispatch_loop!(svc)
-    )
-    svc.listener_task = lt 
-    return svc
-end
-
-function dispatch_loop!(svc::Service)
-    # Pulls responses from the service and routes them to the appropirate tasks.
-    # Runs in its own thread.
-    while true
-        local response, uuid
-        try
-            response = take!(svc.output) # output is JSON.Object
-            uuid = response["task"]
-            if uuid === nothing
-                continue
-            end            
-        catch e # Did channel close?
-            e isa InvalidStateException ? break : rethrow()
-        end
-        task = lock(svc.tasks_lock) do
-            get(svc.tasks, uuid, nothing)
-        end
-        if task === nothing
-            continue
-        end
-        handle_response!(task, response)
-    end
-end
-
-function register_task!(svc::Service, task::Task)
-    ## Insert a task into the service's registry under its uuid.
-    ## Do so safely by locking the service.
-    lock(svc.tasks_lock) do
-        svc.tasks[task.uuid] = task
-    end
-end
-
-function lookup_task(svc::Service, uuid::AbstractString)::Union{Task, Nothing}
-    ## Return task from service given its uuid.
-    lock(svc.tasks_lock) do
-        get(svc.tasks, String(uuid), nothing)
-    end
-end
-
-function execute!(svc::Service, task::Task)
-    ## Submit a new task to the service/worker
-    ## Assumes the task has already been constructed with Task().
-    ## We add the task to the service first to avoid dispatching a uuid that isn't in the table later.
-    ## Todo: make a wrapper version which initializes the task given a script and inputs.
-    register_task!(svc, task)
-    set_status!(task, QUEUED)
-    request = Dict(
-        "task" => task.uuid,
-        "requestType" => "EXECUTE",
-        "script" => task.script,
-        "inputs" => task.inputs,
-    )
-    put!(svc.input, request)
-    return task
+    svc = Service(pwd(), [CondaPkg.which("python"), "-c", python_command]; env)
+    return start!(svc)
 end
 
 """
@@ -253,9 +82,8 @@ function launch_python_apposed()
 end
 
 
-function appose_execute(script, inputs=Dict{String,Any}())::Dict #::Task
-    # Included for backwards compatibility during refactor. Previously returned Dict().
-    Task(script; inputs=inputs) # to do: remove Dict block below.
+function appose_execute(script, inputs=Dict{String,Any}())::Dict
+    # Request dictionary for the legacy channel-based interface.
     return Dict{String, Any}(
         "task" => string(uuid4()),
         "requestType" => "EXECUTE",
@@ -264,59 +92,6 @@ function appose_execute(script, inputs=Dict{String,Any}())::Dict #::Task
     )
 end
 
-function handle_response!(task::Task, response)
-    ## Route a single response by its type,
-    ## Updates the task
-    rtype = get(response, "responseType", nothing)
-    if rtype == nothing
-        return
-    end
-    if rtype == "LAUNCH"
-        set_status!(task, RUNNING)
-    elseif rtype=="UPDATE"
-        ## TODO: python runs listeners
-    elseif rtype=="COMPLETION"
-        d = get(response, "outputs", nothing)
-        if !(d === nothing)
-            lock(task.cv) do
-                for (key, value) in d
-                    task.outputs[String(key)] = value
-                end
-            end
-        end
-        # Order matters: set_status! calls notify(task.cv),
-        # so set all task non-statuses first.
-        set_status!(task, COMPLETE)
-    elseif rtype == "FAILURE"
-        lock(task.cv) do         
-            task.error = String(get(response, "error", ""))
-        end
-        # Order matters: set_status! calls notify(task.cv),
-        # so set all task non-statuses first.
-        set_status!(task, FAILED)
-    elseif rtype == "CANCELATION"
-        set_status!(task, CANCELED)
-    end
-    for listener in task.listeners
-        listener(response)
-    end
-    if is_finished(task.status)
-        lock(task.cv) do
-            notify(task.cv)
-        end
-    end
-end
-
-"""
-    close!(Appose.Service)
-
-Closes the service without waiting for tasks to complete.
-"""
-
-function close!(svc::Service)
-   ## TODO 
-end
-    
 """
 create_python_shared_memory(
     input::Channel,

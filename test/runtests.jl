@@ -45,10 +45,14 @@ using Random
     for t in tasks
         execute!(svc,t)
     end
-    for t in tasks
-        wait_for(t)
+    for (i, t) in enumerate(tasks)
+        if i % 2 == 0
+            wait_for(t)
+        else
+            @test_throws TaskException wait_for(t) # Failed tasks throw
+        end
     end
-    wait_for(tasks[1]) # Shouldn't hang.
+    @test_throws TaskException wait_for(tasks[1]) # Shouldn't hang.
     for i in 1:length(tasks)
         if i % 2 == 0
             @test tasks[i].outputs["sf"] == "even"
@@ -144,10 +148,11 @@ end
         t.error = "Task forced to fail."
         Appose.set_status!(t, Appose.FAILED)
     end
-    Appose.wait_for(t)
+    @test_throws TaskException Appose.wait_for(t)
     @test t.status == Appose.FAILED
     @test t.error == "Task forced to fail."
 end
 
 
 include("shm_tests.jl")
+include("service_tests.jl")
