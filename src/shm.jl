@@ -10,6 +10,62 @@
 ##
 ## We use the same approach as SharedArrays.jl does for its own segments.
 
+@static if Sys.iswindows()
+    # A named Windows file mapping disappears as soon as its last handle
+    # closes, even while views of it exist. So, unlike on POSIX, we keep the
+    # handle open for as long as the mapping is in use, which lets other
+    # processes attach to a block we created, and use Win32 directly rather
+    # than Mmap.Anonymous (whose handle handling varies between Julia versions).
+    mutable struct _WinMapping
+        handle::Ptr{Cvoid}
+        view::Ptr{Cvoid}
+        function _WinMapping(handle::Ptr{Cvoid}, view::Ptr{Cvoid})
+            m = new(handle, view)
+            finalizer(m) do m
+                m.view == C_NULL || ccall((:UnmapViewOfFile, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.view)
+                m.handle == C_NULL || ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.handle)
+            end
+            return m
+        end
+    end
+
+    # Keeps a mapping alive as long as the array viewing it.
+    const _MAPPING_OWNERS = WeakKeyDict{Any, _WinMapping}()
+
+    function _win_map(name::AbstractString, nbytes::Integer, create::Bool)::_WinMapping
+        FILE_MAP_WRITE = UInt32(0x0002)
+        PAGE_READWRITE = UInt32(0x04)
+        ERROR_ALREADY_EXISTS = UInt32(183)
+        handle = if create
+            invalid_handle = reinterpret(Ptr{Cvoid}, typemax(UInt))
+            h = ccall((:CreateFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
+                      (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, UInt32, UInt32, Cwstring),
+                      invalid_handle, C_NULL, PAGE_READWRITE,
+                      UInt32(UInt64(nbytes) >> 32), UInt32(UInt64(nbytes) & 0xffffffff), name)
+            h == C_NULL && Base.windowserror("CreateFileMappingW")
+            if Libc.GetLastError() == ERROR_ALREADY_EXISTS
+                ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), h)
+                error("Shared memory already exists: $name")
+            end
+            h
+        else
+            h = ccall((:OpenFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
+                      (UInt32, Cint, Cwstring), FILE_MAP_WRITE, 0, name)
+            h == C_NULL && Base.windowserror("OpenFileMappingW")
+            h
+        end
+        view = ccall((:MapViewOfFile, "kernel32"), stdcall, Ptr{Cvoid},
+                     (Ptr{Cvoid}, UInt32, UInt32, UInt32, Csize_t),
+                     handle, FILE_MAP_WRITE, 0, 0, nbytes)
+        if view == C_NULL
+            code = Libc.GetLastError()
+            ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), handle)
+            Base.windowserror("MapViewOfFile", code)
+        end
+        return _WinMapping(handle, view)
+    end
+end
+
 """
     attach_shared_memory(T, name, dims)
 
@@ -19,8 +75,10 @@ when the array is garbage collected.
 """
 function attach_shared_memory(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
     @static if Sys.iswindows()
-        io = Mmap.Anonymous(name, false, false) # open existing, read-write
-        return Mmap.mmap(io, Array{T,N}, dims, Int64(0))
+        mapping = _win_map(name, sizeof(T) * prod(dims), false)
+        A = unsafe_wrap(Array, Ptr{T}(mapping.view), dims)
+        _MAPPING_OWNERS[A] = mapping # unmapped when A is collected
+        return A
     else
         fd = _shm_open(name, Base.Filesystem.JL_O_RDWR)
         io = Base.fdio(fd, true) # owns fd; closed on GC
@@ -49,8 +107,10 @@ end
 
 function _create_shared_memory(name::AbstractString, nbytes::Integer)::Vector{UInt8}
     @static if Sys.iswindows()
-        io = Mmap.Anonymous(name, false, true)
-        return Mmap.mmap(io, Vector{UInt8}, (Int(nbytes),), Int64(0))
+        mapping = _win_map(name, nbytes, true)
+        data = unsafe_wrap(Array, Ptr{UInt8}(mapping.view), Int(nbytes))
+        _MAPPING_OWNERS[data] = mapping
+        return data
     else
         F = Base.Filesystem
         fd = _shm_open(name, F.JL_O_CREAT | F.JL_O_RDWR | F.JL_O_EXCL)
