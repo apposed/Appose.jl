@@ -41,7 +41,7 @@ end
         @test worker_info(svc)["implementation"] == "fake"
         @test worker_info(svc)["version"] == "0.13.5"
         @test svc.incompatibility === nothing
-        close!(svc; timeout=30)
+        close(svc; timeout=30)
     end
 
     @testset "incompatible worker is rejected" begin
@@ -76,7 +76,7 @@ end
             svc = Service(pwd(), fake_worker("9.9.9"))
             @test result(wait_for(task(svc, "x"))) == 42
             @test svc.incompatibility === nothing
-            close!(svc; timeout=30)
+            close(svc; timeout=30)
         end
     end
 
@@ -85,7 +85,7 @@ end
         svc = Service(pwd(), fake_worker(nothing))
         @test result(wait_for(task(svc, "x"))) == 42
         @test worker_info(svc) === nothing
-        close!(svc; timeout=30)
+        close(svc; timeout=30)
 
         # But a service can insist on one.
         strict = Service(pwd(), fake_worker(nothing); require_hello=true)
@@ -103,6 +103,6 @@ end
         @test result(wait_for(task(svc, "1 + 1"))) == 2
         info = worker_info(svc)
         info === nothing || @test Appose._minor(string(info["version"])) == Appose.APPOSE_VERSION
-        close!(svc; timeout=30)
+        close(svc; timeout=30)
     end
 end

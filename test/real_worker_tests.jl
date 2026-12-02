@@ -133,7 +133,7 @@ else
         @test_throws TaskException wait_for(t); @test t.status == CANCELED
         t = task(svc, "raise ValueError('boom')"); @test_throws TaskException wait_for(t); @test occursin("ValueError: boom", t.error)
     end
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 end
 
 end

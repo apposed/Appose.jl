@@ -45,7 +45,7 @@
     @test schedule(t) === t
     @test fetch(t) == 2
 
-    close!(svc)
+    close(svc)
 end
 
 @testset "String macros and with_worker" begin
@@ -80,7 +80,7 @@ end
     # A script for another language is refused.
     @test_throws ArgumentError python"1 + 1"svc
     @test_throws ArgumentError groovy"1 + 1"svc
-    close!(svc)
+    close(svc)
 end
 
 @static if VERSION >= v"1.11.0-DEV.469"
@@ -109,5 +109,12 @@ end
     @test_throws ArgumentError task(svc, "a"; inputs=Dict("a" => 1), a=2)
     # No inputs at all.
     @test fetch(task(svc, "nothing")) === nothing
-    close!(svc)
+    close(svc)
+end
+
+@testset "close" begin
+    svc = julia_worker()
+    @test fetch(task(svc, "1 + 1")) == 2
+    @test close(svc; timeout=30) == 0
+    @test !is_alive(svc)
 end

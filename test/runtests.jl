@@ -98,7 +98,7 @@ end
         end
     end
 
-    close!(svc)
+    close(svc)
 end
 
 

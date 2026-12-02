@@ -134,7 +134,7 @@ registers a script to run as the worker starts up.
 
 ### Shutting down
 
-[`close!`](@ref) closes the worker's input: it finishes pending tasks and
+[`close`](@ref Base.close(::Appose.Service)) closes the worker's input: it finishes pending tasks and
 exits, and no new task can start. With a `timeout` it also waits, and kills
 the worker if it overstays. [`kill!`](@ref) stops the worker and everything
 it started at once; pending tasks then report `CRASHED`. A service still
@@ -142,7 +142,7 @@ running when Julia exits is closed, and killed after `Appose.exit_timeout[]`
 seconds.
 
 ```julia
-close!(svc; timeout=30)    # returns the worker's exit code
+close(svc; timeout=30)    # returns the worker's exit code
 ```
 
 [`is_alive`](@ref), [`returncode`](@ref), [`wait_for(svc)`](@ref wait_for(::Service)),

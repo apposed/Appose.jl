@@ -186,7 +186,7 @@
         @test t.outputs["n"] == 101
     end
 
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
     @test !is_alive(svc)
 end
 
@@ -198,7 +198,7 @@ end
     e = try wait_for(t); nothing catch e; e end
     @test e isa TaskException
     @test occursin("UndefVarError", t.error)
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 
     # Libraries are not supported by Julia workers.
     @test_throws ArgumentError import_library!(julia_worker(), "m"; source="x = 1")

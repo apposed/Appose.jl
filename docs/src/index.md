@@ -28,7 +28,7 @@ env = build(b)
 svc = python(env)
 t = wait_for(task(svc, "5 + 6"))
 result(t)          # 11
-close!(svc)
+close(svc)
 ```
 
 Continue with the [Guide](guide.md) for tasks, events, shared memory and

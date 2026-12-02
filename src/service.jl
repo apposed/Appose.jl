@@ -219,7 +219,7 @@ function _shutdown_services()
     end
     for svc in svcs
         try
-            is_alive(svc) && close!(svc; timeout=exit_timeout[])
+            is_alive(svc) && close(svc; timeout=exit_timeout[])
         catch
         end
     end
@@ -299,7 +299,7 @@ invalid_lines(svc::Service) = svc.invalid_lines
 error_lines(svc::Service) = svc.error_lines
 
 """
-    close!(svc::Service; timeout=nothing)
+    close(svc::Service; timeout=nothing)
 
 Close the worker's input stream so it shuts down: the worker finishes
 pending tasks, then exits. The stream closes only once tasks already started
@@ -310,7 +310,7 @@ immediately. With one, waits up to that many seconds for the worker to exit,
 kills it ([`kill!`](@ref)) if it has not, and returns the exit code.
 A timeout of zero kills the worker at once.
 """
-function close!(svc::Service; timeout::Union{Real, Nothing}=nothing)
+function Base.close(svc::Service; timeout::Union{Real, Nothing}=nothing)
     _require_process(svc)
     svc.closing = true
     _close_if_idle(svc)
@@ -378,7 +378,7 @@ end
 
 Force the worker process, and everything it launched, to shut down.
 Pending tasks are interrupted and report `CRASHED`. To shut down gently,
-letting pending tasks finish, use [`close!`](@ref).
+letting pending tasks finish, use [`close`](@ref Base.close(::Appose.Service)).
 """
 function kill!(svc::Service)
     _require_process(svc)

@@ -97,7 +97,7 @@ Appose.BuilderConfig
 Appose.AbstractService
 Service
 start!(::Service)
-close!
+Base.close(::Service)
 kill!
 wait_for(::Service)
 is_alive

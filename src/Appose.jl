@@ -16,7 +16,7 @@ module Appose
 # Only the everyday API is exported; the rest is reached as Appose.name. In particular,
 # we don't export Task, because that collides with Base.Task: use Appose.Task.
 export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED,
-       TaskException, Service, task, start!, listen!, wait_for, cancel!, result, close!,
+       TaskException, Service, task, start!, listen!, wait_for, cancel!, result,
        get_var, put_var, proxy, julia_worker, ResidentWorker, release!,
        SharedMemory, ApposeArray,
        @appose, @python_str, @groovy_str, @julia_str, with_worker

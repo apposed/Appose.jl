@@ -75,5 +75,5 @@ end
     @test_throws TaskException fetch(p.nothing_here)
     @test occursin("counter", sprint(show, p))
 
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 end

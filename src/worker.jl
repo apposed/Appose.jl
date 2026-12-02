@@ -421,7 +421,7 @@ a cancelation.
 ```julia
 svc = julia_worker()
 wait_for(task(svc, "sum(1:10)")) |> result   # 55
-close!(svc)
+close(svc)
 ```
 """
 function julia_worker(; project::Union{AbstractString, Nothing}=Base.active_project(),

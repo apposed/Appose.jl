@@ -106,7 +106,7 @@ function release!(w::ResidentWorker)
         svc = w.service
         svc === nothing && return nothing
         w.service = nothing
-        is_alive(svc) && close!(svc)
+        is_alive(svc) && close(svc)
         return nothing
     end
 end
@@ -122,4 +122,4 @@ function kill!(w::ResidentWorker)
     end
 end
 
-close!(w::ResidentWorker) = release!(w)
+Base.close(w::ResidentWorker) = release!(w)

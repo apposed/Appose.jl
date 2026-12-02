@@ -61,7 +61,7 @@ env = build(b)                            # builds once, then reuses the environ
 svc = python(env)
 t = wait_for(task(svc, "5 + 6"))
 result(t)                                 # 11
-close!(svc)
+close(svc)
 ```
 
 Here is an example using a few more of Appose's features, with progress
@@ -162,7 +162,7 @@ so the features marked as needing a newer worker are checked against a real one.
 | Feature | Status |
 |---|---|
 | Tasks: inputs, outputs, listeners, progress, cancel, `queue="main"` | ✅ |
-| Services: start, `close!`, `kill!`, `wait_for`, exit codes, debug output, crash reports | ✅ |
+| Services: start, `close`, `kill!`, `wait_for`, exit codes, debug output, crash reports | ✅ |
 | Shared memory: `SharedMemory`, `ApposeArray` on Linux, macOS and Windows | ✅ |
 | `get_var`, `put_var`, `call`, proxies (Python and Groovy syntax) | ✅ |
 | Environments: pixi builder, `wrap`, named sub-environments, lazy environments | ✅ |
