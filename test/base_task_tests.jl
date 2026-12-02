@@ -72,6 +72,11 @@ end
             """) == 10
     end
     @test_throws ArgumentError current_worker()
+    # The block may take no argument.
+    @test with_worker(() -> fetch(julia"$n + 1"), svc) == 5
+    with_worker(svc) do
+        @test fetch(julia"$n + 2") == 6
+    end
     # A script for another language is refused.
     @test_throws ArgumentError python"1 + 1"svc
     @test_throws ArgumentError groovy"1 + 1"svc

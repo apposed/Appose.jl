@@ -158,7 +158,8 @@ Call `f()` with `worker` as the current worker, for the string macros such as
 `python"..."` and for [`@appose`](@ref) without a worker. The setting is
 scoped, not global: it holds for the dynamic extent of the call and for tasks
 spawned inside it, and does not leak elsewhere or into other threads.
-`f` is also passed `worker`, so `with_worker(julia_worker()) do w ... end` works.
+`f` may take no argument, or one, which is `worker`, so
+`with_worker(julia_worker()) do w ... end` works.
 
 ```julia
 with_worker(svc) do
@@ -166,7 +167,10 @@ with_worker(svc) do
 end
 ```
 """
-with_worker(f, worker) = with(() -> f(worker), CURRENT_WORKER => worker)
+function with_worker(f, worker)
+    body = hasmethod(f, Tuple{}) ? f : () -> f(worker)
+    return with(body, CURRENT_WORKER => worker)
+end
 
 ## String macros for foreign code
 

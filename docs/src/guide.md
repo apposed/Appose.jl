@@ -186,16 +186,140 @@ fetch(@appose svc sum(1:$n))    # 55
 
 ### String macros for foreign code
 
-`python"..."`, `groovy"..."` and `julia"..."` run a script in another language
-and return the started task. The suffix names the worker, a variable in your
-code; or set a current worker for a scope with [`with_worker`](@ref), which is
-scoped to that call and not global. `$` interpolation passes inputs:
+`python"..."`, `groovy"..."` and `julia"..."` run a script written in another
+language on a worker. Each starts a task and returns it, so the result is not
+waited for until you [`fetch`](@ref) (or [`wait`](@ref)) the task, and you can
+[`cancel!`](@ref) it or add [`listen!`](@ref) callbacks like any other task.
+
+```julia
+svc = Appose.python(env)      # a worker; see "Workers" above
+
+# Name the worker with the suffix: the text right after the closing quote is
+# the name of a variable in your code.
+t = python"5 + 6"svc          # starts the task, returns at once
+fetch(t)                      # 11: waits, then gives the script's final expression
+
+# Julia values can be passed in with $. They travel as task inputs, so they are
+# values in the worker, not text pasted into the script.
+n = 3
+fetch(python"sum(range($n))"svc)           # 3
+fetch(python"[$n] * 2"svc)                 # [3, 3]: n is sent as a number, not as "3"
+
+# A more complex Julia expression goes in $( ), and is evaluated in your code.
+xs = [1, 2, 3]
+fetch(python"sum($(xs .* 2))"svc)          # 12: the worker receives [2, 4, 6]
+
+# $$ is a literal $, for scripts that need one.
+fetch(python"'price: $$5'"svc)             # "price: $5"
+```
+
+The script is in the worker's own language, and the macro name must agree: a
+`python"..."` script given to a worker running Groovy throws an
+`ArgumentError` instead of being sent. The macros do not parse the script, so
+syntax errors in it surface as a failed task when you `fetch` it:
+
+```julia
+fetch(python"1 +"svc)          # throws TaskException; the worker's traceback is in t.error
+python"1 + 1"groovy_service    # throws ArgumentError: a python script for a groovy worker
+```
+
+#### Multiline scripts
+
+Use a triple-quoted string for more than one line. Julia strips the common
+leading indentation, which matters for Python, so the script can be indented
+to match your code. As in any script, the value of the last expression is the
+result:
 
 ```julia
 n = 3
-fetch(python"sum(range($n))"svc)            # 3
+t = python"""
+    import math
+
+    def hypotenuse(a, b):
+        return math.sqrt(a**2 + b**2)
+
+    hypotenuse($n, $(n + 1))        # the last expression is the result
+    """svc
+fetch(t)                            # 5.0
+```
+
+A script can also return several outputs, rather than one result, by writing
+to `task.outputs`:
+
+```julia
+t = python"""
+    task.outputs["total"] = $n * 10
+    task.outputs["label"] = "tens"
+    """svc
+wait(t)                             # no result, so wait rather than fetch
+t.outputs                           # Dict("total" => 30, "label" => "tens")
+```
+
+The macros start the task immediately, and [`listen!`](@ref) needs a task that
+has not started. To follow progress updates, build the task with [`task`](@ref)
+and give it the same script, then start it yourself:
+
+```julia
+t = task(svc, "for i in range(3): task.update(f'step {i}', i, 3)")
+listen!(t) do event
+    event.response_type == Appose.UPDATE && println(event.message)
+end
+fetch(start!(t))                    # prints step 0, step 1, step 2
+```
+
+#### Using a current worker
+
+Naming the worker on every script gets repetitive. [`with_worker`](@ref) sets a
+current worker for a block of code, and macros with no suffix use it. The
+setting is scoped to the block, and to tasks started inside it. It is not global,
+so another thread or later code is unaffected:
+
+```julia
 with_worker(svc) do
-    fetch(python"max($n, 10)")              # 10
+    a = fetch(python"$n + 1")             # no suffix: runs on svc
+    b = fetch(python"$n * 2")
+    (a, b)                                # (4, 6)
+end
+
+python"1 + 1"                             # outside the block: ArgumentError, no current worker
+```
+
+Blocks nest, and the innermost worker wins, which lets you mix workers:
+
+```julia
+with_worker(py_worker) do
+    x = fetch(python"[1, 2, 3]")
+    with_worker(jl_worker) do
+        fetch(julia"sum($x)")              # 6: Python's list, summed by Julia
+    end
+end
+```
+
+#### Julia code for a Julia worker
+
+For a [`julia_worker`](@ref), `julia"..."` takes Julia source, and
+[`@appose`](@ref) takes a Julia expression directly, so it is highlighted and
+checked as code in your editor. They do the same thing:
+
+```julia
+jl = julia_worker()
+n = 10
+fetch(julia"sum(1:$n)"jl)                  # 55: a script in a string
+fetch(@appose jl sum(1:$n))                # 55: the same, as an expression
+fetch(@appose jl begin                      # several lines, as a begin block
+    squares = [i^2 for i in 1:$n]
+    sum(squares)
+end)                                        # 385
+```
+
+The code runs in the worker, not in your session: it sees the worker's
+globals, not your variables, except the values you interpolate with `$`.
+Both forms also work with [`with_worker`](@ref), and `@appose` with no worker
+uses the current one:
+
+```julia
+with_worker(jl) do
+    fetch(@appose $n * 2)                  # 20
 end
 ```
 
