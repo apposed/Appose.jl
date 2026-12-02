@@ -6,7 +6,7 @@ cooperation with shared memory.
 
 The steps for using Appose are:
 
-1. Build an [`Environment`](@ref) with the dependencies you need.
+1. Build an `Environment` with the dependencies you need.
 2. Create a [`Service`](@ref) linked to a *worker*, which runs in its own process.
 3. Execute scripts on the worker by creating [`task`](@ref)s.
 4. Receive status updates from the task asynchronously via [`listen!`](@ref) callbacks.
