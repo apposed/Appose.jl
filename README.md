@@ -161,7 +161,7 @@ This table compares Appose.jl with the reference [appose-python](https://github.
 | `get_var`, `put_var`, `call`, proxies (Python and Groovy syntax) | ✅ |
 | Environments: pixi builder, `wrap`, named sub-environments, lazy environments | ✅ |
 | `python`, `groovy`, `java` and generic `service` launchers | ✅ |
-| `uv` and `mamba` builders | ❌ pixi only |
+| `uv` and `mamba` builders | 🚫 Non-goal: pixi installs both conda and PyPI packages, and `wrap` accepts existing conda, mamba, uv and venv environments |
 | Downloading or updating build tools | ❌ uses the `pixi_jll` binary |
 | Service `init!` script | ⚠️ needs a worker newer than the released `appose` 0.7.0 |
 | Handshake and version check (`HELLO`) | ⚠️ recorded in `worker_info`, not enforced |

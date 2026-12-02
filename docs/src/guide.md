@@ -66,6 +66,12 @@ project or a plain conda or virtual environment:
 env = wrap("/path/to/environment")
 ```
 
+!!! note "Other environment managers"
+    Appose.jl builds environments with pixi only. pixi installs both conda and
+    PyPI packages (`conda!` and `pypi!`), so separate `uv` and `mamba` builders
+    are not planned. An environment made by uv, mamba, conda or `venv` can still
+    be used: `wrap` accepts its directory.
+
 ### Named sub-environments and lazy builds
 
 A pixi project can declare several environments. [`activate`](@ref) targets
