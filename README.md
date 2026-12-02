@@ -154,6 +154,8 @@ hopefully they hint at the possibilities of easy cross-language integration.
 ## Status
 
 This table compares Appose.jl with the reference [appose-python](https://github.com/apposed/appose-python).
+CI runs the test suite against appose-python's `main` branch as well as the released `appose`,
+so the features marked as needing a newer worker are checked against a real one.
 
 | Feature | Status |
 |---|---|
@@ -165,7 +167,7 @@ This table compares Appose.jl with the reference [appose-python](https://github.
 | `python`, `groovy`, `java` and generic `service` launchers | ✅ |
 | `uv` and `mamba` builders | 🚫 Non-goal: pixi installs both conda and PyPI packages, and `wrap` accepts existing conda, mamba, uv and venv environments |
 | Downloading or updating build tools | ✅ `pixi_tool!(b)` downloads pixi and updates it daily; `pixi_jll` is the default |
-| Service `init!` script | ⚠️ needs a worker newer than the released `appose` 0.7.0 |
+| Service `init!` script | ✅ needs a worker that supports it, such as appose-python 0.13 |
 | Handshake and version check (`HELLO`) | ✅ incompatible workers are rejected; `APPOSE_SKIP_VERSION_CHECK=1` skips the check |
 | Calls from the worker into the service (exports, `CALL`/`REPLY`) | ✅ functions, modules and structs passed as inputs; needs a worker that supports `CALL` |
 | Libraries (`import_library!`) and `ResidentWorker` | ✅ libraries need a worker that supports them |
