@@ -429,9 +429,47 @@ function julia_worker(; project::Union{AbstractString, Nothing}=Base.active_proj
                       threads::Union{AbstractString, Integer}="auto",
                       env::AbstractDict=Dict{String, Union{String, Nothing}}())
     exe = julia === nothing ? joinpath(Sys.BINDIR, Base.julia_exename()) : String(julia)
+    return syntax!(Service(pwd(), String[exe; _julia_args(project, threads)]; env), "julia")
+end
+
+# The command line, after the executable, that starts a Julia worker.
+function _julia_args(project, threads)
     # One interactive thread besides the `threads` default ones, for reading requests.
-    args = String[exe, "--threads=$threads,1"]
+    args = String["--threads=$threads,1"]
     project === nothing || push!(args, "--project=$project")
     push!(args, "-e", "using Appose; Appose.run_worker()")
-    return syntax!(Service(pwd(), args; env), "julia")
+    return args
+end
+
+"""
+    julia_worker(env::Environment; project=Base.active_project(), threads="auto") -> Service
+
+A Julia worker that runs the `julia` found in the [`Environment`](@ref) `env`, as
+[`python`](@ref) does for Python, rather than the Julia running now. Julia is a
+package in the usual channels, so an environment can provide it, which also pins its
+version:
+
+```julia
+b = Appose.pixi()
+Appose.conda!(b, "julia")           # from conda-forge, which builds Julia mostly from source
+env = Appose.build(b)
+svc = julia_worker(env)
+```
+
+or from `julia-forge` on [prefix.dev](https://prefix.dev/channels/julia-forge),
+which repackages the official Julia binaries, for Linux, macOS and Windows:
+
+```julia
+Appose.channels!(b, "julia-forge")
+```
+
+Whichever Julia runs the worker, Appose.jl must be loadable in its `project`, the
+active project by default. A project resolved by a different Julia version may need
+instantiating first.
+"""
+function julia_worker(env::Environment;
+                      project::Union{AbstractString, Nothing}=Base.active_project(),
+                      threads::Union{AbstractString, Integer}="auto")
+    exes = ["julia", "julia.exe", "bin/julia", "bin/julia.exe"]
+    return syntax!(service(env, exes, _julia_args(project, threads)...), "julia")
 end

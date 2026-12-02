@@ -208,3 +208,20 @@ end
     @test Appose.library_suffix(Appose.JuliaSyntax()) == ".jl"
     @test julia_worker(project=nothing).syntax isa Appose.JuliaSyntax
 end
+
+@static if !Sys.iswindows()
+    @testset "julia_worker in an environment" begin
+        mktempdir() do dir
+            mkpath(joinpath(dir, "bin"))
+            # An environment whose julia is this one, by link.
+            symlink(joinpath(Sys.BINDIR, Base.julia_exename()), joinpath(dir, "bin", "julia"))
+            env = wrap(dir)
+            svc = julia_worker(env)
+            @test svc.syntax isa Appose.JuliaSyntax
+            @test result(wait_for(task(svc, "5 + 6"))) == 11
+            @test result(wait_for(task(svc, "Sys.BINDIR"))) == Sys.BINDIR
+            close(svc; timeout=60)
+            @test_throws ArgumentError julia_worker(wrap(mktempdir()))
+        end
+    end
+end

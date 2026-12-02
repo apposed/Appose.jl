@@ -113,7 +113,21 @@ create them:
 svc = python(env)                      # a Python worker (needs the appose package)
 svc = groovy(env; jvm_args=["-Xmx4g"]) # a Groovy worker
 svc = java(env, "com.example.Worker")  # any JVM worker
+svc = julia_worker(env)                # a Julia worker, running the environment's own julia
 svc = service(env, ["myworker"], "--flag")  # anything speaking the Appose protocol
+```
+
+An environment can provide Julia itself, which pins its version and lets a service
+use a different Julia from yours. Two conda channels have it: `conda-forge`, which
+builds Julia mostly from source, and [`julia-forge`](https://prefix.dev/channels/julia-forge),
+which repackages the official binaries for Linux, macOS and Windows:
+
+```julia
+b = Appose.pixi()
+Appose.channels!(b, "julia-forge")     # or leave the default conda-forge
+Appose.conda!(b, "julia")
+env = Appose.build(b)
+svc = julia_worker(env)                # needs Appose.jl in its project; see julia_worker
 ```
 
 [`python(env, args...)`](@ref python) with arguments instead launches Python
