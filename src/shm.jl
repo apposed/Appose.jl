@@ -19,18 +19,28 @@
     mutable struct _WinMapping
         handle::Ptr{Cvoid}
         view::Ptr{Cvoid}
-        function _WinMapping(handle::Ptr{Cvoid}, view::Ptr{Cvoid})
-            m = new(handle, view)
-            finalizer(m) do m
-                m.view == C_NULL || ccall((:UnmapViewOfFile, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.view)
-                m.handle == C_NULL || ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.handle)
-            end
-            return m
-        end
     end
 
-    # Keeps a mapping alive as long as the array viewing it.
-    const _MAPPING_OWNERS = WeakKeyDict{Any, _WinMapping}()
+    # Idempotent: unmaps the view and closes the handle once.
+    function _release(m::_WinMapping)
+        if m.view != C_NULL
+            ccall((:UnmapViewOfFile, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.view)
+            m.view = C_NULL
+        end
+        if m.handle != C_NULL
+            ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), m.handle)
+            m.handle = C_NULL
+        end
+        return nothing
+    end
+
+    # Wrap a mapping's view as an Array. The mapping is released by a finalizer
+    # on that very array, so it lives exactly as long as the array does.
+    function _wrap_mapping(::Type{T}, mapping::_WinMapping, dims) where {T}
+        A = unsafe_wrap(Array, Ptr{T}(mapping.view), dims)
+        finalizer(_ -> _release(mapping), A)
+        return A
+    end
 
     function _win_map(name::AbstractString, nbytes::Integer, create::Bool)::_WinMapping
         FILE_MAP_WRITE = UInt32(0x0002)
@@ -76,9 +86,7 @@ when the array is garbage collected.
 function attach_shared_memory(::Type{T}, name::AbstractString, dims::Dims{N}) where {T,N}
     @static if Sys.iswindows()
         mapping = _win_map(name, sizeof(T) * prod(dims), false)
-        A = unsafe_wrap(Array, Ptr{T}(mapping.view), dims)
-        _MAPPING_OWNERS[A] = mapping # unmapped when A is collected
-        return A
+        return _wrap_mapping(T, mapping, dims)
     else
         fd = _shm_open(name, Base.Filesystem.JL_O_RDWR)
         io = Base.fdio(fd, true) # owns fd; closed on GC
@@ -108,9 +116,7 @@ end
 function _create_shared_memory(name::AbstractString, nbytes::Integer)::Vector{UInt8}
     @static if Sys.iswindows()
         mapping = _win_map(name, nbytes, true)
-        data = unsafe_wrap(Array, Ptr{UInt8}(mapping.view), Int(nbytes))
-        _MAPPING_OWNERS[data] = mapping
-        return data
+        return _wrap_mapping(UInt8, mapping, (Int(nbytes),))
     else
         F = Base.Filesystem
         fd = _shm_open(name, F.JL_O_CREAT | F.JL_O_RDWR | F.JL_O_EXCL)
