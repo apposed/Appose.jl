@@ -22,6 +22,7 @@ end
     bare = Service(pwd(), ["julia"])
     @test_throws ArgumentError get_var(bare, "x")
     @test_throws ArgumentError put_var(bare, "x", 1)
+    @test_throws ArgumentError bare["x"]
     @test_throws ArgumentError call(bare, "max", 1)
     @test_throws ArgumentError proxy(bare, "x")
     @test syntax!(bare, "python").syntax isa PythonSyntax
@@ -31,6 +32,21 @@ end
 
     put_var(svc, "answer", 42)
     @test get_var(svc, "answer") == 42
+    # The dictionary interface does the same.
+    svc["other"] = 7
+    @test svc["other"] == 7
+    @test haskey(svc, "other") && !haskey(svc, "no_such_var")
+    @test get(svc, "no_such_var", :dflt) === :dflt
+    @test get(() -> 5, svc, "no_such_var") == 5
+    @test get!(svc, "other", 0) == 7
+    @test get!(svc, "fresh", 11) == 11 && svc["fresh"] == 11
+    @test_throws TaskException svc["no_such_var"]
+    # Iteration lists the exported variables.
+    @test sort(collect(keys(svc))) == ["answer", "fresh", "other"]
+    @test length(svc) == 3 && !isempty(svc)
+    @test Dict(svc) == Dict("answer" => 42, "other" => 7, "fresh" => 11)
+    @test svc isa AbstractDict{String, Any}
+    @test svc == svc && hash(svc) == hash(svc)
     # Exported variables are visible to later tasks.
     @test result(wait_for(task(svc, "answer + 1"))) == 43
 

@@ -9,7 +9,7 @@
 
 Strategy type for generating the scripts a [`Service`](@ref) sends to a worker.
 Subtypes implement [`syntax_name`](@ref), [`get_var_script`](@ref),
-[`put_var_script`](@ref), [`call_script`](@ref), [`get_attribute_script`](@ref)
+[`put_var_script`](@ref), [`list_vars_script`](@ref), [`call_script`](@ref), [`get_attribute_script`](@ref)
 [`get_attributes_script`](@ref), [`library_suffix`](@ref) and
 [`import_library_script`](@ref).
 """
@@ -17,6 +17,13 @@ abstract type ScriptSyntax end
 
 "The name of a script syntax, e.g. `\"python\"` or `\"groovy\"`."
 function syntax_name end
+
+"""
+A script expression evaluating to a list of the names of the variables exported
+by the worker (not including Appose's own internal ones). Throws `ArgumentError`
+if the syntax cannot list them.
+"""
+function list_vars_script end
 
 "A script expression retrieving the value of an exported variable."
 function get_var_script end
@@ -57,6 +64,9 @@ syntax_name(::PythonSyntax) = "python"
 get_var_script(::PythonSyntax, name) = String(name)
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+list_vars_script(::PythonSyntax) =
+    "[k for k in list(getattr(task._worker, 'exports', None) or task._worker._exports) " *
+    "if not k.startswith('_appose_')]"
 call_script(::PythonSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::PythonSyntax, obj, attr) = "$obj.$attr"
 get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
@@ -65,6 +75,8 @@ syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
 put_var_script(::GroovySyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export([$name: $name])"
+list_vars_script(::GroovySyntax) =
+    throw(ArgumentError("Listing variables is not supported for Groovy workers"))
 call_script(::GroovySyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::GroovySyntax, obj, attr) =
     "try { $obj.$attr } catch (groovy.lang.MissingPropertyException e) { $obj.&$attr }"
@@ -112,6 +124,10 @@ syntax_name(::JuliaSyntax) = "julia"
 get_var_script(::JuliaSyntax, name) = String(name)
 put_var_script(::JuliaSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+list_vars_script(::JuliaSyntax) =
+    "lock(task.worker.lock) do\n" *
+    "    String[k for k in keys(task.worker.exports) if !startswith(k, \"_appose_\")]\n" *
+    "end"
 call_script(::JuliaSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::JuliaSyntax, obj, attr) = "$obj.$attr"
 get_attributes_script(::JuliaSyntax, obj) = "String[string(n) for n in propertynames($obj)]"
@@ -180,6 +196,73 @@ function put_var(svc::Service, name::AbstractString, value)
     syn = _require_syntax(svc)
     wait_for(task(svc, put_var_script(syn, name, "_value"); inputs=Dict("_value" => value)))
     return nothing
+end
+
+## Dictionary interface to the worker's exported variables
+
+"""
+    svc[name]
+    svc[name] = value
+    haskey(svc, name)
+    get(svc, name, default)
+    get!(svc, name, default)
+    keys(svc), length(svc), iterate(svc)
+
+A service is an `AbstractDict{String, Any}` over the variables exported by the
+worker: those set with [`put_var`](@ref) or `svc[name] = value`, or exported by
+tasks with `task.export`. Reading and writing are [`get_var`](@ref) and
+[`put_var`](@ref). Each operation is a task, so it takes a round trip to the
+worker, and iterating fetches every value.
+
+`svc[name]` throws a [`TaskException`](@ref) if the worker has no such variable.
+Listing the variables needs a syntax that supports it (Python and Julia do,
+Groovy does not), and a name is only listed if it was exported rather than just
+assigned in a script. There is no `delete!`.
+"""
+Base.getindex(svc::Service, name::AbstractString) = get_var(svc, name)
+Base.setindex!(svc::Service, value, name::AbstractString) = (put_var(svc, name, value); svc)
+
+function Base.get(svc::Service, name::AbstractString, default)
+    try
+        return get_var(svc, name)
+    catch e
+        e isa TaskException || rethrow()
+        return default
+    end
+end
+function Base.get(f::Base.Callable, svc::Service, name::AbstractString)
+    sentinel = Ref(nothing)
+    v = get(svc, name, sentinel)
+    return v === sentinel ? f() : v
+end
+Base.haskey(svc::Service, name::AbstractString) =
+    (sentinel = Ref(nothing); get(svc, name, sentinel) !== sentinel)
+function Base.get!(svc::Service, name::AbstractString, default)
+    sentinel = Ref(nothing)
+    v = get(svc, name, sentinel)
+    v === sentinel || return v
+    svc[name] = default
+    return default
+end
+function Base.get!(f::Base.Callable, svc::Service, name::AbstractString)
+    sentinel = Ref(nothing)
+    v = get(svc, name, sentinel)
+    v === sentinel || return v
+    return svc[name] = f()
+end
+
+function Base.keys(svc::Service)
+    syn = _require_syntax(svc)
+    names = result(wait_for(task(svc, list_vars_script(syn))))
+    return sort!(String[string(n) for n in names])
+end
+Base.length(svc::Service) = length(keys(svc))
+Base.isempty(svc::Service) = isempty(keys(svc))
+
+function Base.iterate(svc::Service, state=(keys(svc), 1))
+    names, i = state
+    i > length(names) && return nothing
+    return (names[i] => get_var(svc, names[i]), (names, i + 1))
 end
 
 """
