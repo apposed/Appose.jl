@@ -135,7 +135,7 @@ end
 
 ## The current worker
 
-"The worker in use for the current dynamic scope; see [`with_worker`](@ref)."
+# The worker in use for the current dynamic scope; see with_worker.
 const CURRENT_WORKER = ScopedValue{Any}(nothing)
 
 """

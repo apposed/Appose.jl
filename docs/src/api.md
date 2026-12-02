@@ -94,6 +94,7 @@ Appose.BuilderConfig
 ## Services
 
 ```@docs
+Appose.AbstractService
 Service
 start!(::Service)
 close!
@@ -155,6 +156,7 @@ syntax!
 Appose.syntax_name
 Appose.get_var_script
 Appose.put_var_script
+Appose.list_vars_script
 Appose.call_script
 Appose.get_attribute_script
 Appose.get_attributes_script
@@ -163,6 +165,7 @@ Appose.import_library_script
 import_library!
 get_var
 put_var
+Base.getindex(::Service, ::AbstractString)
 call
 proxy
 WorkerProxy
