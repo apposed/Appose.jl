@@ -1,6 +1,13 @@
 ## Proxies for objects living in a worker process, mirroring util/proxy.py
 ## in appose-python.
 
+"A proxy for an object in a worker process; create one with [`proxy`](@ref)."
+struct WorkerProxy
+    service::Service
+    var::String
+    queue::Union{String, Nothing}
+end
+
 """
     proxy(svc, var; queue=nothing) -> WorkerProxy
 
@@ -16,12 +23,6 @@ Members are reached with property syntax and run as tasks on the worker:
 Pass `queue="main"` to run on the worker's main thread. Requires a
 [`ScriptSyntax`](@ref) on the service.
 """
-struct WorkerProxy
-    service::Service
-    var::String
-    queue::Union{String, Nothing}
-end
-
 function proxy(svc::Service, var::AbstractString; queue::Union{AbstractString, Nothing}=nothing)
     _require_syntax(svc)
     return WorkerProxy(svc, String(var), queue === nothing ? nothing : String(queue))
