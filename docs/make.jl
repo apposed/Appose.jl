@@ -11,6 +11,7 @@ makedocs(;
         canonical="https://apposed.github.io/Appose.jl",
         edit_link="main",
         assets=String[],
+        size_threshold_warn=150 * 2^10, # the API page is one long reference
     ),
     pages=[
         "Home" => "index.md",

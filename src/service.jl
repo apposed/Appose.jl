@@ -84,6 +84,7 @@ mutable struct Service <: AbstractService
     exports::Dict{String, Any}
     exports_lock::ReentrantLock
     export_count::Int
+    libraries::Vector{String}
 end
 
 const _service_count = Threads.Atomic{Int}(0)
@@ -102,7 +103,7 @@ function Service(cwd::AbstractString, args::AbstractVector{<:AbstractString};
             nothing, nothing, ReentrantLock(), Base.Task[],
             nothing, nothing, nothing, nothing, nothing,
             String[], String[], false, require_hello, String[],
-            Dict{String, Any}(), ReentrantLock(), 0)
+            Dict{String, Any}(), ReentrantLock(), 0, String[])
 end
 
 function _register_task!(svc::Service, task::Task)
@@ -240,6 +241,8 @@ no early events are missed.
 """
 function start!(svc::Service)
     svc.process === nothing || return svc
+    # The worker registers libraries first, so that the init script can use them.
+    _write_startup_script(svc, join(svc.libraries), "appose-libraries-", "APPOSE_LIBRARY_SCRIPT")
     _write_startup_script(svc, svc.init_script, "appose-init-", "APPOSE_INIT_SCRIPT")
 
     cmd = setenv(Cmd(svc.args), _launch_env(svc); dir=svc.cwd)
