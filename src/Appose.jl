@@ -19,7 +19,8 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        RequestType, ResponseType, TaskEvent, TaskException, is_terminal,
        Service, task, start!, listen!, wait_for, cancel!, result, set_status!,
        close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
-       debug!, init!, env!,
+       debug!, init!, env!, syntax!, get_var, put_var, call, proxy, WorkerProxy,
+       ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
        SharedMemory, NDArray, bytes, array, dispose!,
        start_python_service, register_task!, lookup_task, execute!, handle_response!
 
@@ -32,6 +33,8 @@ using CondaPkg
 include("types.jl")
 include("shm.jl")
 include("service.jl")
+include("syntax.jl")
+include("proxy.jl")
 
 """
     start_python_service() -> Service
@@ -43,6 +46,7 @@ function start_python_service()::Service
     env = CondaPkg.withenv(() -> Dict{String, String}(ENV))
     python_command = "import appose.python_worker; appose.python_worker.main()"
     svc = Service(pwd(), [CondaPkg.which("python"), "-c", python_command]; env)
+    syntax!(svc, "python")
     return start!(svc)
 end
 
