@@ -100,3 +100,22 @@ end
     end
     @test allunique(names)
 end
+
+function _fill_fresh_views(n)
+    # Arrays with equal contents must each keep their own shared memory mapped.
+    views = [array(NDArray("float64", [1000])) for _ in 1:n]
+    GC.gc(); GC.gc()
+    for (i, v) in enumerate(views)
+        v .= i
+    end
+    GC.gc(); GC.gc()
+    return all(all(==(i), v) for (i, v) in enumerate(views))
+end
+
+@testset "array() keeps its NDArray alive" begin
+    owners_before = length(Appose._ARRAY_OWNERS)
+    @test _fill_fresh_views(8)
+    # Once the arrays are gone, their NDArrays are released.
+    GC.gc(); GC.gc()
+    @test length(Appose._ARRAY_OWNERS) <= owners_before
+end

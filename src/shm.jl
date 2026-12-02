@@ -249,9 +249,34 @@ function NDArray(A::AbstractArray{T}) where {T}
     return nd
 end
 
-# Keeps an NDArray (and so its shared memory mapping) alive as long as
-# any Array created from it by array() is alive.
-const _ARRAY_OWNERS = WeakKeyDict{Any, NDArray}()
+# Keeps each NDArray (and so its shared memory mapping) alive for as long as
+# any Array created from it by array() is alive: a token per array is rooted
+# here and removed by that array's finalizer.
+# Note: Holding nd in the finalizer closure alone is not enough, because the
+# mapping's own finalizer runs as soon as nothing but finalizers reach it. And a
+# WeakKeyDict keyed on the array would not work either: it hashes arrays by
+# content, so arrays with equal contents would evict each other's owners.
+const _ARRAY_OWNERS = Base.IdSet{Any}()
+# Note: A SpinLock (unlike a ReentrantLock) defers finalizers while held, and
+# trylock fails rather than reentering when a finalizer runs on another thread.
+const _ARRAY_OWNERS_LOCK = Threads.SpinLock()
+
+struct _OwnerRelease
+    token::Any
+end
+
+function (r::_OwnerRelease)(A)
+    if trylock(_ARRAY_OWNERS_LOCK)
+        try
+            delete!(_ARRAY_OWNERS, r.token)
+        finally
+            unlock(_ARRAY_OWNERS_LOCK)
+        end
+    else
+        finalizer(r, A) # Lock is busy; try again at a later collection.
+    end
+    return nothing
+end
 
 """
     array(nd::NDArray) -> Array
@@ -267,7 +292,9 @@ function array(nd::NDArray)
     n <= length(nd.shm.data) ||
         throw(ArgumentError("Shared memory ($(length(nd.shm.data)) bytes) too small for $(nd.dtype) array of shape $(nd.shape)"))
     A = unsafe_wrap(Array, Ptr{T}(pointer(nd.shm.data)), dims)
-    _ARRAY_OWNERS[A] = nd
+    token = Ref(nd)
+    lock(() -> push!(_ARRAY_OWNERS, token), _ARRAY_OWNERS_LOCK)
+    finalizer(_OwnerRelease(token), A)
     return A
 end
 
