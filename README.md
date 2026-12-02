@@ -85,7 +85,7 @@ task.outputs["denom"] = previous
 """
 
 svc = python(env)
-t = task(svc, golden_ratio; inputs=Dict("iterations" => 90))
+t = task(svc, golden_ratio; iterations=90)
 
 listen!(t) do event
     if event.response_type == Appose.UPDATE
@@ -121,7 +121,7 @@ t = wait_for(task(svc, """
     a = image.ndarray()
     a *= 2                                # modifies the Julia array's memory in place
     task.outputs["mean"] = float(a.mean())
-    """; inputs=Dict("image" => nd)))
+    """; image=nd))
 
 array(nd) ≈ 2A                            # true: a Julia Array viewing the same memory
 dispose!(nd)

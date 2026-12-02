@@ -152,14 +152,19 @@ when a worker misbehaves.
 
 ## Tasks
 
-A task runs a script on the worker. Inputs become variables in the script;
-results come back in `outputs`:
+A task runs a script on the worker. Keyword arguments become variables in the
+script; results come back in `outputs`:
 
 ```julia
-t = task(svc, "task.outputs['sum'] = a + b"; inputs=Dict("a" => 2, "b" => 3))
+t = task(svc, "task.outputs['sum'] = a + b"; a=2, b=3)
 wait_for(t)
 t.outputs["sum"]      # 5
 ```
+
+`queue` is the only keyword with a meaning of its own (`queue="main"` runs the
+task on the worker's main thread). For an input that is called `queue`, or whose
+name is not a valid Julia keyword, or inputs you already hold in a dictionary,
+pass `inputs=Dict("name" => value)`, which is merged with the keywords.
 
 A script ending in an expression returns its value as [`result`](@ref):
 
@@ -460,7 +465,7 @@ lazy = LazyEnvironment("demo", conda!(name!(Appose.pixi(), "demo"), "python>=3.1
 worker = ResidentWorker(lazy, env -> init!(python(env), "import numpy"))
 
 wait_for(task(worker, "task.export(model=load_model())"))   # first use: builds, starts
-wait_for(task(worker, "model.predict(x)"; inputs=Dict("x" => 1)))   # reuses the worker
+wait_for(task(worker, "model.predict(x)"; x=1))   # reuses the worker
 
 release!(worker)    # ends the process and frees its memory; the environment stays built
 ```
@@ -477,7 +482,7 @@ the Python worker:
 
 ```julia
 svc = julia_worker()
-result(wait_for(task(svc, "sum(1:n)"; inputs=Dict("n" => 10))))   # 55
+result(wait_for(task(svc, "sum(1:n)"; n=10)))   # 55
 
 wait_for(task(svc, """
     total = 0
@@ -486,7 +491,7 @@ wait_for(task(svc, """
         total += i
     end
     task.outputs["total"] = total
-    """; inputs=Dict("n" => 100)))
+    """; n=100))
 ```
 
 A script runs in a fresh module that has its inputs, the objects earlier tasks exported, and
@@ -519,7 +524,7 @@ tiles = (x, y) -> render_tile(x, y)       # any Julia function
 t = wait_for(task(svc, """
     pixels = tiles(3, 4)                  # runs render_tile(3, 4) in Julia
     task.outputs["n"] = len(pixels)
-    """; inputs=Dict("tiles" => tiles)))
+    """; tiles=tiles))
 ```
 
 A struct is reached through its fields (`obj.field`), and a function-valued field
@@ -544,7 +549,7 @@ variable `APPOSE_SKIP_VERSION_CHECK=1` to skip the check.
 
 Appose.jl follows [appose-python](https://github.com/apposed/appose-python)
 closely, with Julia conventions: functions that change their argument end in `!`;
-`task(svc, script; inputs, queue)` creates a task from a service; and
+`task(svc, script; queue, inputs...)` creates a task from a service; and
 results are read with [`result`](@ref) rather than a method. The
 [README](https://github.com/apposed/Appose.jl#status) has a table of what is
 and is not covered yet.

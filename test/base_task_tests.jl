@@ -94,3 +94,20 @@ end
         @test !Base.ispublic(Appose, :set_status!) && !Base.ispublic(Appose, :handle_response!)
     end
 end
+
+@testset "Keyword arguments as task inputs" begin
+    svc = julia_worker()
+    @test fetch(task(svc, "a + b"; a=2, b=3)) == 5
+    # inputs still works, and is merged with the keywords.
+    @test fetch(task(svc, "a + b"; inputs=Dict("a" => 2), b=3)) == 5
+    @test fetch(task(svc, "a + b"; inputs=Dict("a" => 2, "b" => 3))) == 5
+    # queue is the one reserved keyword; an input called queue goes in inputs.
+    @test fetch(task(svc, "queue * 2"; inputs=Dict("queue" => 21))) == 42
+    @test fetch(task(svc, "Threads.threadid()"; queue="main")) == 1
+    @test fetch(task(svc, "x"; queue="main", x=7)) == 7
+    # An input given twice is an error.
+    @test_throws ArgumentError task(svc, "a"; inputs=Dict("a" => 1), a=2)
+    # No inputs at all.
+    @test fetch(task(svc, "nothing")) === nothing
+    close!(svc)
+end

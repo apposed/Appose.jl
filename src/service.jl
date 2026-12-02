@@ -663,18 +663,33 @@ end
 ## Task operations
 
 """
-    task(svc, script; inputs=Dict(), queue=nothing) -> Appose.Task
+    task(svc, script; queue=nothing, inputs=Dict(), name=value...) -> Appose.Task
 
-Create a task that passes `script` to the worker for execution. `inputs` are
-fed into the script as variables. Pass `queue="main"` to run the task on the
-worker's main thread. The service is started if needed. Call [`start!`](@ref)
-or [`wait_for`](@ref) to run it.
+Create a task that passes `script` to the worker for execution. Keyword
+arguments are fed into the script as variables, so
+`task(svc, "a + b"; a=2, b=3)` computes 5. Pass `queue="main"` to run the task
+on the worker's main thread. The service is started if needed. Call
+[`start!`](@ref) or [`wait_for`](@ref) to run it.
+
+`queue` is the only keyword with a meaning of its own; all others are inputs. For
+an input named `queue`, or whose name is not a valid Julia keyword, or to pass
+inputs you already hold in a dictionary, give `inputs`, a dictionary of names
+to values, which is merged in. Naming an input in both `inputs` and as a keyword
+is an `ArgumentError`.
 """
 function task(svc::Service, script::AbstractString;
+              queue::Union{AbstractString, Nothing} = nothing,
               inputs::AbstractDict = Dict{String, Any}(),
-              queue::Union{AbstractString, Nothing} = nothing)
+              named_inputs...)
+    all_inputs = Dict{String, Any}(string(k) => v for (k, v) in inputs)
+    for (k, v) in named_inputs
+        key = string(k)
+        haskey(all_inputs, key) &&
+            throw(ArgumentError("Input $key is given both in `inputs` and as a keyword"))
+        all_inputs[key] = v
+    end
     start!(svc)
-    return Task(svc, script; inputs, queue)
+    return Task(svc, script; inputs=all_inputs, queue)
 end
 
 function _request(t::Task, request_type::RequestType, args::AbstractDict)
