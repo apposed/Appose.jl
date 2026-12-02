@@ -165,7 +165,7 @@ This table compares Appose.jl with the reference [appose-python](https://github.
 | Downloading or updating build tools | ❌ uses the `pixi_jll` binary |
 | Service `init!` script | ⚠️ needs a worker newer than the released `appose` 0.7.0 |
 | Handshake and version check (`HELLO`) | ✅ incompatible workers are rejected; `APPOSE_SKIP_VERSION_CHECK=1` skips the check |
-| Calls from the worker into the service (exports, `CALL`/`REPLY`) | ❌ answered with an error |
+| Calls from the worker into the service (exports, `CALL`/`REPLY`) | ✅ functions, modules and structs passed as inputs; needs a worker that supports `CALL` |
 | Libraries (`import_library`) and `ResidentWorker` | ❌ |
 | Julia worker (running Julia scripts as the worker) | ❌ |
 

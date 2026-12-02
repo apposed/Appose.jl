@@ -42,8 +42,17 @@ main thread.
 }
 ```
 
-**`REPLY`** answers a `CALL` from the worker. Appose.jl exports no objects for
-a worker to call, and replies to every `CALL` with an error.
+**`REPLY`** answers a `CALL` from the worker with the `result` of the
+operation, or with an `error`. A `CALL` names an exported object (`var`) and an
+operation (`op`): `get` an attribute (`name`), `call` the object (`args`), or
+`dir` to list its attributes. Appose.jl runs each `CALL` on its own task, so a
+call may block, or call back into the worker, without stalling other messages.
+
+Values that JSON cannot represent are exported: a task input that is a function,
+module or struct is sent as `{"appose_type": "service_object", "var_name": ...}`,
+and a `service_object` that comes back from the worker, as an argument or an
+output, is replaced by the original object. Likewise a `worker_object` in a task's
+outputs becomes a [`proxy`](@ref) of that object.
 
 ## Responses
 

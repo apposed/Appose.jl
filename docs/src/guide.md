@@ -252,6 +252,30 @@ propertynames(counter)     # lists the attributes
 Arguments and results must be JSON-serializable, an `NDArray` or a
 `SharedMemory`; a proxy cannot return live references to other worker objects.
 
+## Letting the worker call Julia
+
+A value that JSON cannot represent, such as a function, a module or a struct,
+is *exported* when you pass it as a task input. The worker receives a proxy
+for it, and each call or attribute read on the proxy runs in Julia and waits for
+the answer:
+
+```julia
+tiles = (x, y) -> render_tile(x, y)       # any Julia function
+t = wait_for(task(svc, """
+    pixels = tiles(3, 4)                  # runs render_tile(3, 4) in Julia
+    task.outputs["n"] = len(pixels)
+    """; inputs=Dict("tiles" => tiles)))
+```
+
+A struct is reached through its fields (`obj.field`), and a function-valued field
+is exported in turn, so `obj.method(args)` works. Numbers, strings, arrays, dicts and
+tuples are sent as data, as before. If the call throws, the worker raises a
+`RuntimeError` with the Julia error. Passing an exported object back, as a call
+argument or a task output, gives you the original object again.
+
+Exports are kept for the life of the service. Needs a worker that supports
+`CALL`, such as appose-python 0.13.
+
 ## Version compatibility
 
 Appose.jl implements Appose `0.13` ([`Appose.APPOSE_VERSION`](@ref)). Newer

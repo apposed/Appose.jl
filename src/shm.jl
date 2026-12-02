@@ -306,34 +306,48 @@ Base.show(io::IO, nd::NDArray) =
 ## Wire encoding and decoding of values passed between service and worker.
 
 """
-    encode(value)
+    encode(value, exporter=nothing)
 
 Convert a value into something `JSON.json` can write, representing
-[`SharedMemory`](@ref) and [`NDArray`](@ref) as Appose objects.
+[`SharedMemory`](@ref) and [`NDArray`](@ref) as Appose objects. A value that
+JSON cannot represent natively (a function, a module, an arbitrary struct) is
+passed to `exporter`, if there is one, which returns a reference to it.
 """
-encode(x) = x
-encode(x::AbstractDict) = Dict{String, Any}(string(k) => encode(v) for (k, v) in x)
-encode(x::Union{AbstractVector, Tuple}) = Any[encode(v) for v in x]
-encode(shm::SharedMemory) =
+encode(x, exporter=nothing) = (exporter === nothing || _json_native(x)) ? x : exporter(x)
+encode(x::AbstractDict, exporter=nothing) =
+    Dict{String, Any}(string(k) => encode(v, exporter) for (k, v) in x)
+encode(x::Union{AbstractVector, Tuple}, exporter=nothing) = Any[encode(v, exporter) for v in x]
+encode(shm::SharedMemory, exporter=nothing) =
     Dict{String, Any}("appose_type" => "shm", "name" => shm.name, "rsize" => shm.rsize)
-encode(nd::NDArray) =
+encode(nd::NDArray, exporter=nothing) =
     Dict{String, Any}("appose_type" => "ndarray", "dtype" => nd.dtype,
                       "shape" => nd.shape, "shm" => encode(nd.shm))
 
+# Values JSON writes as themselves, rather than needing to be exported.
+_json_native(x) = x isa Union{Nothing, Missing, Bool, Number, AbstractString, Symbol, Char, Enum,
+                              AbstractDict, AbstractArray, Tuple, NamedTuple}
+
 """
-    decode(value)
+    decode(value, svc=nothing)
 
 Inverse of [`encode`](@ref): replace Appose objects in parsed JSON with
-[`SharedMemory`](@ref) and [`NDArray`](@ref).
+[`SharedMemory`](@ref) and [`NDArray`](@ref). With a service `svc`, a
+reference to an object the service exported becomes that object again, and a
+reference to an object in the worker becomes a [`proxy`](@ref) of it (when the
+service has a [`ScriptSyntax`](@ref); otherwise the reference is left as it is).
 """
-decode(x) = x
-decode(x::AbstractVector) = Any[decode(v) for v in x]
-function decode(x::AbstractDict)
+decode(x, svc=nothing) = x
+decode(x::AbstractVector, svc=nothing) = Any[decode(v, svc) for v in x]
+function decode(x::AbstractDict, svc=nothing)
     atype = get(x, "appose_type", nothing)
     if atype == "shm"
         return SharedMemory(name=x["name"], rsize=x["rsize"])
     elseif atype == "ndarray"
         return NDArray(x["dtype"], collect(Int, x["shape"]); shm=decode(x["shm"]))
+    elseif atype == "service_object" && svc !== nothing
+        return _exported(svc, x["var_name"])
+    elseif atype == "worker_object" && svc !== nothing && svc.syntax !== nothing
+        return proxy(svc, x["var_name"])
     end
-    return Dict{String, Any}(String(k) => decode(v) for (k, v) in x)
+    return Dict{String, Any}(String(k) => decode(v, svc) for (k, v) in x)
 end
