@@ -1,0 +1,79 @@
+@testset "Appose.Task as a Base.Task" begin
+    script(ex) = Appose._appose_script(ex)
+
+    @testset "script generation" begin
+        @test script("1 + 1") == ("1 + 1", [])
+        s, inputs = script(Meta.parse("\"x + \$y * \$(z + 1)\""))
+        @test s == "x + _appose_in1 * _appose_in2"
+        @test inputs == ["_appose_in1" => :y, "_appose_in2" => :(z + 1)]
+        s, inputs = script(Meta.parse("begin; a = \$n; a + 1; end"))
+        @test s == "a = _appose_in1\na + 1"
+        @test inputs == ["_appose_in1" => :n]
+        @test script(:(sum(1:10)))[1] == "sum(1:10)"
+    end
+
+    svc = julia_worker()
+    n = 10
+    t = @appose svc begin
+        sum(1:$n)
+    end
+    @test t isa Appose.Task
+    @test istaskstarted(t)
+    @test fetch(t) == 55
+    @test istaskdone(t) && !istaskfailed(t)
+    @test wait(t) === nothing
+
+    # Without interpolation, and with several.
+    @test fetch(@appose svc 6 * 7) == 42
+    a, b = 2, 3
+    @test fetch(@appose svc $a + $b) == 5
+    # A string is a script in the worker's language, with inputs interpolated.
+    @test fetch(@appose svc "x = $a; x * $b") == 6
+
+    # The worker sees its own globals, not ours.
+    local_only = 1
+    @test_throws TaskException fetch(@appose svc local_only + 1)
+
+    # A failing task.
+    bad = @appose svc error("boom")
+    @test_throws TaskException wait(bad)
+    @test istaskdone(bad) && istaskfailed(bad)
+
+    # schedule starts a task made by task().
+    t = task(svc, "1 + 1")
+    @test !istaskstarted(t) && !istaskdone(t)
+    @test schedule(t) === t
+    @test fetch(t) == 2
+
+    close!(svc)
+end
+
+@testset "String macros and with_worker" begin
+    @test Appose._interpolate("a + \$x * \$(y + 1) + \$\$z") ==
+          ("a + _appose_in1 * _appose_in2 + \$z", ["_appose_in1" => :x, "_appose_in2" => :(y + 1)])
+    @test_throws ArgumentError Appose._interpolate("trailing \$")
+    @test_throws ArgumentError Appose._interpolate("bad \$ 1")
+    @test_throws ArgumentError current_worker()
+
+    svc = julia_worker()
+    n = 4
+    # The suffix names the worker.
+    t = julia"sum(1:$n)"svc
+    @test t isa Appose.Task && istaskstarted(t)
+    @test fetch(t) == 10
+    # Without a suffix, the scoped worker is used, including by @appose.
+    with_worker(svc) do w
+        @test w === svc && current_worker() === svc
+        @test fetch(julia"$n * 2") == 8
+        @test fetch(@appose $n + 1) == 5
+        @test fetch(julia"""
+            x = $(n + 1)
+            x * 2
+            """) == 10
+    end
+    @test_throws ArgumentError current_worker()
+    # A script for another language is refused.
+    @test_throws ArgumentError python"1 + 1"svc
+    @test_throws ArgumentError groovy"1 + 1"svc
+    close!(svc)
+end

@@ -145,6 +145,7 @@ end
 include("shm_tests.jl")
 include("service_tests.jl")
 include("syntax_tests.jl")
+include("base_task_tests.jl")
 include("environment_tests.jl")
 include("hello_tests.jl")
 include("exports_tests.jl")

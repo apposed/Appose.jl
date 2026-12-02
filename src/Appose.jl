@@ -28,10 +28,12 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        conda!, pypi!, name!, base!, channels!, flags!, content!, file!, url!,
        lock_content!, lock_file!, lock_url!, scheme!, bin_paths!, append_system_path!,
        subscribe_progress!, subscribe_output!, subscribe_error!,
-       SharedMemory, NDArray, bytes, array, dispose!
+       SharedMemory, NDArray, bytes, array, dispose!,
+       @appose, @python_str, @groovy_str, @julia_str, with_worker, current_worker
 
 using JSON
 using UUIDs
+using ScopedValues
 using Mmap
 using Downloads
 using SHA: sha256
@@ -42,6 +44,7 @@ include("shm.jl")
 include("service.jl")
 include("syntax.jl")
 include("proxy.jl")
+include("base_task.jl")
 include("scheme.jl")
 include("environment.jl")
 include("tool.jl")

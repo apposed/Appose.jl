@@ -165,6 +165,34 @@ result(wait_for(task(svc, "5 + 6")))    # 11
 [`TaskException`](@ref) if the task failed, was canceled or crashed. The
 exception carries the task, and `t.error` holds the worker's traceback.
 
+### Like a `Base.Task`
+
+An `Appose.Task` also answers to the `Base.Task` interface: `schedule`, `wait`,
+`fetch`, `istaskdone`, `istaskstarted` and `istaskfailed`. [`@appose`](@ref) creates and
+starts one in a single step, like `Threads.@spawn`, passing `$`-interpolated
+values as inputs:
+
+```julia
+svc = julia_worker()
+n = 10
+fetch(@appose svc sum(1:$n))    # 55
+```
+
+### String macros for foreign code
+
+`python"..."`, `groovy"..."` and `julia"..."` run a script in another language
+and return the started task. The suffix names the worker, a variable in your
+code; or set a current worker for a scope with [`with_worker`](@ref), which is
+scoped to that call and not global. `$` interpolation passes inputs:
+
+```julia
+n = 3
+fetch(python"sum(range($n))"svc)            # 3
+with_worker(svc) do
+    fetch(python"max($n, 10)")              # 10
+end
+```
+
 ### Events
 
 [`listen!`](@ref) registers a callback, called with a [`TaskEvent`](@ref)
