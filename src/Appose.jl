@@ -36,6 +36,7 @@ using Mmap
 # TODO: Make into an extension package
 using CondaPkg
 using Downloads
+using SHA: sha256
 import pixi_jll
 
 include("types.jl")

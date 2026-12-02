@@ -221,7 +221,7 @@ function _state_string(b::PixiBuilder)
         "flags" => JSON.json(cfg.flags),
         "envVars" => "{" * join(("$(JSON.json(k)):$(JSON.json(v))" for (k, v) in sort!(collect(cfg.env_vars))), ",") * "}",
     ]
-    cfg.lock_content === nothing || push!(parts, "lockHash" => JSON.json(string(hash(cfg.lock_content))))
+    cfg.lock_content === nothing || push!(parts, "lockHash" => JSON.json(bytes2hex(sha256(cfg.lock_content))))
     push!(parts, "condaPackages" => JSON.json(b.conda_packages), "pypiPackages" => JSON.json(b.pypi_packages))
     _adds_appose(b) && push!(parts, "appose" => JSON.json("appose"))
     return "{" * join(("$(JSON.json(k)):$v" for (k, v) in parts), ",") * "}"
