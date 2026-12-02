@@ -1,0 +1,262 @@
+```@meta
+CurrentModule = Appose
+```
+
+# Guide
+
+## Environments
+
+An [`Environment`](@ref) is where a worker runs: a directory, the places to
+find executables, and the environment variables to give the worker. Get one
+by building it, or by wrapping a directory you already have.
+
+### Building with pixi
+
+[`PixiBuilder`](@ref) builds with [pixi](https://pixi.sh), using the binary
+from `pixi_jll`. Configure it with chainable `!` functions, then [`build`](@ref):
+
+```julia
+using Appose
+
+b = Appose.pixi()
+name!(b, "my-env")                       # a directory under appose_envs_dir()
+conda!(b, "python>=3.10", "numpy")       # conda packages
+pypi!(b, "requests")                     # PyPI packages
+channels!(b, "conda-forge")
+env = build(b)
+```
+
+Programmatic builds add the `appose` conda package automatically, so the
+environment can run Python workers.
+
+Alternatively, declare the environment in a configuration file (`pixi.toml`,
+`pyproject.toml` or `environment.yml`) from a path, a URL, or text:
+
+```julia
+env = build(Appose.pixi("path/to/pixi.toml"))
+env = build(Appose.pixi("https://example.org/pixi.toml"))
+env = build(Appose.content(read("environment.yml", String)))
+```
+
+Environments live under [`appose_envs_dir`](@ref), which is
+`~/.local/share/appose` unless `APPOSE_ENVS_DIR` is set.
+
+Appose records how an environment was built in `appose.json`. [`status`](@ref)
+compares that record with the builder's configuration and returns an
+[`EnvStatus`](@ref):
+
+| Status | Meaning |
+|---|---|
+| `MISSING` | No environment at the target location. |
+| `INCOMPATIBLE` | An environment of a different type is there (say, conda for a pixi builder). |
+| `EXTERNAL` | An environment exists, but Appose did not build it. |
+| `STALE` | Built by Appose, but the configuration has changed since. |
+| `CURRENT` | Built by Appose and up to date. |
+
+[`build`](@ref) does no package management for a `CURRENT` environment, so
+calling it every time is cheap. [`rebuild`](@ref) starts over, and
+[`delete`](@ref) removes the directory.
+
+### Wrapping an existing environment
+
+[`wrap`](@ref) turns a directory into an environment, detecting a pixi
+project or a plain conda or virtual environment:
+
+```julia
+env = wrap("/path/to/environment")
+```
+
+!!! note "Other environment managers"
+    Appose.jl builds environments with pixi only. pixi installs both conda and
+    PyPI packages (`conda!` and `pypi!`), so separate `uv` and `mamba` builders
+    are not planned. An environment made by uv, mamba, conda or `venv` can still
+    be used: `wrap` accepts its directory.
+
+### Named sub-environments and lazy builds
+
+A pixi project can declare several environments. [`activate`](@ref) targets
+one of them: `activate(env, "gpu")`.
+
+A [`LazyEnvironment`](@ref) builds on first use, once, and can report
+progress to a [`BuildListener`](@ref).
+
+## Services
+
+A [`Service`](@ref) links your program to a worker process. Environments
+create them:
+
+```julia
+svc = python(env)                      # a Python worker (needs the appose package)
+svc = groovy(env; jvm_args=["-Xmx4g"]) # a Groovy worker
+svc = java(env, "com.example.Worker")  # any JVM worker
+svc = service(env, ["myworker"], "--flag")  # anything speaking the Appose protocol
+```
+
+[`python(env, args...)`](@ref python) with arguments instead launches Python
+with those arguments, for things like `python(env, "-m", "pip", "install", "x")`.
+
+A service starts its worker when you create the first task. Call
+[`start!`](@ref) to start earlier, after registering a [`debug!`](@ref)
+callback so no event is missed:
+
+```julia
+svc = debug!(python(env), println)
+start!(svc)
+```
+
+Other configuration, before starting: [`env!`](@ref) sets environment
+variables for the worker (`nothing` unsets one), and [`init!`](@ref)
+registers a script to run as the worker starts up.
+
+### Shutting down
+
+[`close!`](@ref) closes the worker's input: it finishes pending tasks and
+exits, and no new task can start. With a `timeout` it also waits, and kills
+the worker if it overstays. [`kill!`](@ref) stops the worker and everything
+it started at once; pending tasks then report `CRASHED`. A service still
+running when Julia exits is closed, and killed after `Appose.exit_timeout[]`
+seconds.
+
+```julia
+close!(svc; timeout=30)    # returns the worker's exit code
+```
+
+[`is_alive`](@ref), [`returncode`](@ref), [`wait_for(svc)`](@ref wait_for(::Service)),
+[`error_lines`](@ref) (what the worker wrote to stderr) and
+[`invalid_lines`](@ref) (stdout lines that were not Appose responses) help
+when a worker misbehaves.
+
+## Tasks
+
+A task runs a script on the worker. Inputs become variables in the script;
+results come back in `outputs`:
+
+```julia
+t = task(svc, "task.outputs['sum'] = a + b"; inputs=Dict("a" => 2, "b" => 3))
+wait_for(t)
+t.outputs["sum"]      # 5
+```
+
+A script ending in an expression returns its value as [`result`](@ref):
+
+```julia
+result(wait_for(task(svc, "5 + 6")))    # 11
+```
+
+[`wait_for`](@ref) starts the task if needed and throws a
+[`TaskException`](@ref) if the task failed, was canceled or crashed. The
+exception carries the task, and `t.error` holds the worker's traceback.
+
+### Events
+
+[`listen!`](@ref) registers a callback, called with a [`TaskEvent`](@ref)
+whenever the worker reports on the task. Add listeners before the task starts.
+Scripts report progress with `task.update(message, current, maximum)`:
+
+```julia
+t = task(svc, "for i in range(3): task.update('step', i, 3)")
+listen!(t) do event
+    event.response_type == Appose.UPDATE && println(event.message, " ", event.current, "/", event.maximum)
+end
+wait_for(t)
+```
+
+### Cancelation
+
+[`cancel!`](@ref) asks the worker to cancel. The script decides how to
+respond, by checking `task.cancel_requested` and calling `task.cancel()`:
+
+```julia
+t = task(svc, """
+import time
+while not task.cancel_requested:
+    time.sleep(0.01)
+task.cancel()
+""")
+start!(t)
+cancel!(t)
+wait_for(t)    # throws TaskException; t.status == CANCELED
+```
+
+### Task status
+
+`t.status` is a [`TaskStatus`](@ref): `INITIAL`, `QUEUED`, `RUNNING`, and the
+finished states `COMPLETE`, `CANCELED`, `FAILED` and `CRASHED`.
+[`is_finished`](@ref) and [`is_error`](@ref) classify them.
+
+### The main thread
+
+Some libraries insist on running on the worker's main thread. Pass
+`queue="main"` to [`task`](@ref) to run there.
+
+## Shared memory
+
+[`SharedMemory`](@ref) is a block of memory shared by processes, and
+[`NDArray`](@ref) is an array stored in one. Both work on Linux, macOS and
+Windows, and both can be sent to and received from workers as task inputs
+and outputs.
+
+```julia
+A = rand(Float32, 4, 3)
+nd = NDArray(A)            # new shared memory, holding a copy of A
+B = array(nd)              # a Julia Array viewing it: no copy
+```
+
+Shapes follow NumPy's C order, the reverse of Julia's `size`:
+`nd.shape == [3, 4]` for a `(4, 3)` Julia array. This is what lets Julia and
+NumPy share memory without transposing.
+
+Arrays the worker creates arrive as `NDArray`s in `outputs`; use
+[`array`](@ref) to view them. Call [`dispose!`](@ref) on blocks you created
+when you are done: on Linux and macOS this removes them from the system,
+while on Windows a block disappears when no process has it any more.
+
+!!! note "Windows"
+    A Windows shared memory block exists only while some process holds it
+    open. A worker must therefore keep the blocks it creates alive until
+    Julia has attached to them.
+
+## Variables, calls and proxies
+
+These need a [`ScriptSyntax`](@ref) on the service, which [`python`](@ref) and
+[`groovy`](@ref) set up; use [`syntax!`](@ref) for custom workers.
+
+[`put_var`](@ref) sets a variable in the worker and exports it so later tasks
+see it. [`get_var`](@ref) reads one. [`call`](@ref) calls a function:
+
+```julia
+put_var(svc, "answer", 42)
+get_var(svc, "answer")        # 42
+call(svc, "max", 3, 9, 4)     # 9
+```
+
+A [`proxy`](@ref) stands for an object in the worker, which must be exported
+with `task.export`. Method calls and attribute reads run as tasks:
+
+```julia
+wait_for(task(svc, """
+    class Counter:
+        total = 0
+        def add(self, n):
+            self.total += n
+            return self.total
+    task.export(counter=Counter())
+    """))
+
+counter = proxy(svc, "counter")
+counter.add(5)             # calls the method
+fetch(counter.total)       # reads the attribute
+propertynames(counter)     # lists the attributes
+```
+
+Arguments and results must be JSON-serializable, an `NDArray` or a
+`SharedMemory`; a proxy cannot return live references to other worker objects.
+
+## Differences from appose-python
+
+Appose.jl follows [appose-python](https://github.com/apposed/appose-python)
+closely, with Julia conventions: functions that change their argument end in `!`;
+`task(svc, script; inputs, queue)` creates a task from a service; and
+results are read with [`result`](@ref) rather than a method. The
+[README](https://github.com/apposed/Appose.jl#status) has a table of what is
+and is not covered yet.

@@ -35,7 +35,10 @@ function get_attribute_script end
 "A script expression listing the attribute names of an object."
 function get_attributes_script end
 
+"Script syntax for Python workers. Used by [`python`](@ref) services."
 struct PythonSyntax <: ScriptSyntax end
+
+"Script syntax for Groovy workers. Used by [`groovy`](@ref) services."
 struct GroovySyntax <: ScriptSyntax end
 
 syntax_name(::PythonSyntax) = "python"

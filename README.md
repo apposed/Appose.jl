@@ -1,5 +1,14 @@
 # Appose.jl
 
+[![CI](https://github.com/apposed/Appose.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/apposed/Appose.jl/actions/workflows/CI.yml)
+[![Documentation](https://img.shields.io/badge/docs-dev-blue.svg)](https://apposed.github.io/Appose.jl)
+
+|   |   |
+|---|---|
+| 🔨 | **Build environments** based on community standards ([pixi](https://pixi.sh)) |
+| 💻 | **Run scripts** in those environments as worker processes |
+| 🧠 | **Share memory** between processes to avoid copying data |
+
 ## What is Appose?
 
 Appose is a library for interprocess cooperation with shared memory.
@@ -18,30 +27,147 @@ For more about Appose as a whole, see https://apposed.org.
 
 ## What is this project?
 
-This is the **Julia implementation of Appose**.
+This is the **Julia implementation of Appose**. It is a client: it builds
+environments and drives Appose workers, such as the Python worker provided by
+the [`appose`](https://github.com/apposed/appose-python) package.
 
 ## How do I use it?
 
-TODO
+Install the package, from the Julia package manager:
+
+```julia-repl
+pkg> add https://github.com/apposed/Appose.jl
+```
+
+Workers run in separate processes inside an *environment*. Appose.jl builds
+environments with [pixi](https://pixi.sh) (a pixi binary is provided by
+`pixi_jll`, so nothing else needs installing), or uses one you already have.
 
 ## Examples
 
 Here is a minimal example for calling into Python from Julia:
 
 ```julia
-TODO
+using Appose
+
+b = Appose.pixi()
+name!(b, "demo")                          # lives under ~/.local/share/appose/demo
+conda!(b, "python>=3.10", "numpy")        # appose itself is added automatically
+env = build(b)                            # builds once, then reuses the environment
+
+svc = python(env)
+t = wait_for(task(svc, "5 + 6"))
+result(t)                                 # 11
+close!(svc)
 ```
 
-It requires your active/system Julia to have ... TODO
-
-Here is an example using a few more of Appose's features:
+Here is an example using a few more of Appose's features, with progress
+updates and cancelation:
 
 ```julia
-TODO
+using Appose
+
+golden_ratio = """
+# Approximate the golden ratio using the Fibonacci sequence.
+previous, current = 0, 1
+for i in range(iterations):
+    if task.cancel_requested:
+        task.cancel()
+        break
+    task.update(None, i, iterations)
+    previous, current = current, current + previous
+task.outputs["numer"] = current
+task.outputs["denom"] = previous
+"""
+
+svc = python(env)
+t = task(svc, golden_ratio; inputs=Dict("iterations" => 90))
+
+listen!(t) do event
+    if event.response_type == Appose.UPDATE
+        println("Progress $(event.current)/$(event.maximum)")
+    elseif event.response_type == Appose.COMPLETION
+        numer, denom = t.outputs["numer"], t.outputs["denom"]
+        println("Task complete. Result: $numer/$denom =~ $(numer / denom)")
+    elseif event.response_type == Appose.CANCELATION
+        println("Task canceled")
+    elseif event.response_type == Appose.FAILURE
+        println("Task failed: $(t.error)")
+    end
+end
+
+start!(t)
+sleep(1)
+is_finished(t.status) || cancel!(t)   # taking too long; ask the worker to stop
+wait_for(t)                           # throws TaskException on failure or cancelation
+```
+
+### Sharing memory
+
+An `NDArray` lives in shared memory, so Julia and Python work on the same
+bytes: nothing is copied in either direction. Shapes follow NumPy's C order,
+which is the reverse of Julia's `size`, so a Julia `(4, 3)` array is a NumPy
+`(3, 4)` array with no transposition.
+
+```julia
+A = rand(Float32, 4, 3)
+nd = NDArray(A)                           # copies A into new shared memory
+
+t = wait_for(task(svc, """
+    a = image.ndarray()
+    a *= 2                                # modifies the Julia array's memory in place
+    task.outputs["mean"] = float(a.mean())
+    """; inputs=Dict("image" => nd)))
+
+array(nd) ≈ 2A                            # true: a Julia Array viewing the same memory
+dispose!(nd)
+```
+
+Arrays created by the worker arrive the same way: `array(t.outputs["result"])`.
+
+### Variables, calls and proxies
+
+```julia
+put_var(svc, "answer", 42)                # set and export a variable in the worker
+get_var(svc, "answer")                    # 42
+call(svc, "max", 3, 9, 4)                 # 9
+
+wait_for(task(svc, """
+    class Counter:
+        total = 0
+        def add(self, n):
+            self.total += n
+            return self.total
+    task.export(counter=Counter())
+    """))
+
+counter = proxy(svc, "counter")
+counter.add(5)                            # 5; runs as a task in the worker
+fetch(counter.total)                      # 5
 ```
 
 Of course, the above examples could have been done all in one language. But
 hopefully they hint at the possibilities of easy cross-language integration.
+
+## Status
+
+This table compares Appose.jl with the reference [appose-python](https://github.com/apposed/appose-python).
+
+| Feature | Status |
+|---|---|
+| Tasks: inputs, outputs, listeners, progress, cancel, `queue="main"` | ✅ |
+| Services: start, `close!`, `kill!`, `wait_for`, exit codes, debug output, crash reports | ✅ |
+| Shared memory: `SharedMemory`, `NDArray` on Linux, macOS and Windows | ✅ |
+| `get_var`, `put_var`, `call`, proxies (Python and Groovy syntax) | ✅ |
+| Environments: pixi builder, `wrap`, named sub-environments, lazy environments | ✅ |
+| `python`, `groovy`, `java` and generic `service` launchers | ✅ |
+| `uv` and `mamba` builders | 🚫 Non-goal: pixi installs both conda and PyPI packages, and `wrap` accepts existing conda, mamba, uv and venv environments |
+| Downloading or updating build tools | ❌ uses the `pixi_jll` binary |
+| Service `init!` script | ⚠️ needs a worker newer than the released `appose` 0.7.0 |
+| Handshake and version check (`HELLO`) | ⚠️ recorded in `worker_info`, not enforced |
+| Calls from the worker into the service (exports, `CALL`/`REPLY`) | ❌ answered with an error |
+| Libraries (`import_library`) and `ResidentWorker` | ❌ |
+| Julia worker (running Julia scripts as the worker) | ❌ |
 
 ## Issue tracker
 
