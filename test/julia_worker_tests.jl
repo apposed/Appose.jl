@@ -77,8 +77,11 @@
             """)
         start!(t)
         sleep(1.0)
+        # A watchdog turns a hang into a failure in a minute, not a stuck CI job.
+        watchdog = Timer(_ -> kill!(svc), 60)
         cancel!(t)
         @test_throws TaskException wait_for(t)
+        close(watchdog)
         @test t.status == CANCELED
     end
 

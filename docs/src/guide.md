@@ -328,7 +328,7 @@ callable proxies, as described under *Letting the worker call Julia*. Arrays in
 `array`, `NDArray`, `SharedMemory`, `bytes` and `dispose!` are in scope.
 
 The worker process needs Appose.jl in its project, which is the active project unless you pass
-`project=`. It runs with `--threads=auto`, so a task busy in a loop can still be canceled.
+`project=`. It runs with `--threads=auto,1`: the extra, interactive thread reads requests, so a task busy in a loop can still be canceled.
 Libraries are not supported by Julia workers.
 
 ## Letting the worker call Julia

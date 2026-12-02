@@ -386,7 +386,10 @@ function run_worker()
     _run_startup_script(w, "APPOSE_LIBRARY_SCRIPT", "Library")
     _run_startup_script(w, "APPOSE_INIT_SCRIPT", "Init")
 
-    reader = Threads.@spawn _receive_loop(w)
+    # Read requests on an interactive thread when there is one, so that a task busy
+    # in a loop on the default threads cannot keep a cancelation from arriving.
+    reader = Threads.nthreads(:interactive) > 0 ? Threads.@spawn(:interactive, _receive_loop(w)) :
+                                                  Threads.@spawn(_receive_loop(w))
     # Tasks with queue="main" run here, on the main thread, one at a time.
     for t in w.main_queue
         _run(t)
@@ -411,9 +414,9 @@ end
 A [`Service`](@ref) whose worker is a Julia process running [`Appose.run_worker`](@ref),
 with the [`JuliaSyntax`](@ref Appose.JuliaSyntax) for [`get_var`](@ref),
 [`put_var`](@ref), [`call`](@ref) and [`proxy`](@ref). The worker needs Appose.jl
-in its `project`, which is the active project by default. Use several `threads`, as
-the default does, so that a task busy in a loop does not stop the worker hearing a
-cancelation.
+in its `project`, which is the active project by default. The worker also gets an interactive thread for reading requests, and the default
+number of `threads` for tasks, so that a task busy in a loop does not stop it hearing
+a cancelation.
 
 ```julia
 svc = julia_worker()
@@ -426,7 +429,8 @@ function julia_worker(; project::Union{AbstractString, Nothing}=Base.active_proj
                       threads::Union{AbstractString, Integer}="auto",
                       env::AbstractDict=Dict{String, Union{String, Nothing}}())
     exe = julia === nothing ? joinpath(Sys.BINDIR, Base.julia_exename()) : String(julia)
-    args = String[exe, "--threads=$threads"]
+    # One interactive thread besides the `threads` default ones, for reading requests.
+    args = String[exe, "--threads=$threads,1"]
     project === nothing || push!(args, "--project=$project")
     push!(args, "-e", "using Appose; Appose.run_worker()")
     return syntax!(Service(pwd(), args; env), "julia")
