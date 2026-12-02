@@ -32,6 +32,16 @@
         @test any(m -> occursin("COMPLETION", m), messages)
     end
 
+    @testset "task registry and uuids" begin
+        # A task joins the registry only once started.
+        t = task(svc, "1")
+        @test lookup_task(svc, t.uuid) === nothing
+        # Uuids do not come from the global RNG, which @testset resets.
+        Random.seed!(1); u1 = task(svc, "1").uuid
+        Random.seed!(1); u2 = task(svc, "1").uuid
+        @test u1 != u2
+    end
+
     @testset "inputs" begin
         t = wait_for(task(svc, "task.outputs['sum'] = a + b"; inputs=Dict("a" => 2, "b" => 3)))
         @test t.outputs["sum"] == 5

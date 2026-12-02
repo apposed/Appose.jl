@@ -27,13 +27,11 @@ end
 function Task(service::Union{AbstractService, Nothing}, script::AbstractString;
               inputs::AbstractDict = Dict{String, Any}(),
               queue::Union{AbstractString, Nothing} = nothing,
-              uuid::AbstractString = bytes2hex(rand(UInt8, 16)))
-    t = Task(String(uuid), service, String(script),
-             Dict{String, Any}(string(k) => v for (k, v) in inputs),
-             queue === nothing ? nothing : String(queue),
-             Dict{String, Any}(), INITIAL, nothing, Function[], Threads.Condition())
-    service === nothing || _register_task!(service, t)
-    return t
+              uuid::AbstractString = replace(string(uuid4()), "-" => ""))
+    return Task(String(uuid), service, String(script),
+                Dict{String, Any}(string(k) => v for (k, v) in inputs),
+                queue === nothing ? nothing : String(queue),
+                Dict{String, Any}(), INITIAL, nothing, Function[], Threads.Condition())
 end
 
 "A task not yet attached to a service; see [`execute!`](@ref)."
@@ -586,6 +584,9 @@ function start!(t::Task)
         svc.closing && error("Service is closing; no new task can start")
         t.status = QUEUED
     end
+    # Note: A task joins the service's registry only once started, so that
+    # tasks never started neither accumulate there nor crash with the worker.
+    _register_task!(svc, t)
     try
         _request(t, EXECUTE, Dict{String, Any}("script" => t.script, "inputs" => t.inputs, "queue" => t.queue))
     catch
@@ -779,6 +780,5 @@ Attach a task created with `Appose.Task(script)` to a service and start it.
 function execute!(svc::Service, t::Task)
     start!(svc)
     t.service = svc
-    _register_task!(svc, t)
     return start!(t)
 end
