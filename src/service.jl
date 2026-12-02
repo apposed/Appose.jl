@@ -51,7 +51,7 @@ updates via communication over pipes (stdin and stdout).
 `args` is the command line launching the worker, run in directory `cwd`.
 `env` maps extra environment variables for the worker; a value of `nothing`
 unsets the variable. Most programs get a service from an
-`Environment` rather than constructing one directly.
+[`Environment`](@ref) rather than constructing one directly.
 
 A service still running when Julia exits is closed, and killed if its worker
 has not exited within `Appose.exit_timeout[]` seconds.
