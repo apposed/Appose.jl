@@ -136,6 +136,9 @@ Appose.put_var_script
 Appose.call_script
 Appose.get_attribute_script
 Appose.get_attributes_script
+Appose.library_suffix
+Appose.import_library_script
+import_library!
 get_var
 put_var
 call
@@ -143,6 +146,15 @@ proxy
 WorkerProxy
 Appose.ProxyMember
 Base.propertynames(::WorkerProxy)
+```
+
+## Resident workers
+
+```@docs
+ResidentWorker
+environment
+exclusive
+release!
 ```
 
 ## Shared memory

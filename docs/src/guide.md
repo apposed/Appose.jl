@@ -252,6 +252,47 @@ propertynames(counter)     # lists the attributes
 Arguments and results must be JSON-serializable, an `NDArray` or a
 `SharedMemory`; a proxy cannot return live references to other worker objects.
 
+## Libraries
+
+[`import_library!`](@ref) sends library code to the worker, so tasks can import it by
+name. A library is a single file (a module) or a directory (a package), or source you
+pass directly:
+
+```julia
+import_library!(svc, "models"; path="python/models")        # a directory: a package
+import_library!(svc, "helpers"; source="def double(x): return 2 * x")
+
+wait_for(task(svc, "import helpers; helpers.double(21)"))   # 42
+```
+
+Because an imported module stays in the worker, its module-level state, such as a loaded
+model, is still there for later tasks, with no need for `task.export`. Registering
+imports nothing, so the first task to import the library pays any start-up cost.
+Registering unchanged source is a no-op; changed source evicts the old module and its
+state. Before the service starts, libraries are registered at worker start-up, ahead of
+the [`init!`](@ref) script. The source is read when you register it, so edits on disk need
+another call. Needs a worker that supports libraries, such as appose-python 0.13.
+
+## Resident workers
+
+A [`ResidentWorker`](@ref) keeps one worker process alive across tasks, starting it on first
+use and building its [`LazyEnvironment`](@ref) if needed. It is the way to keep expensive
+state loaded between runs:
+
+```julia
+lazy = LazyEnvironment("demo", conda!(name!(Appose.pixi(), "demo"), "python>=3.10", "numpy"))
+worker = ResidentWorker(lazy, env -> init!(python(env), "import numpy"))
+
+wait_for(task(worker, "task.export(model=load_model())"))   # first use: builds, starts
+wait_for(task(worker, "model.predict(x)"; inputs=Dict("x" => 1)))   # reuses the worker
+
+release!(worker)    # ends the process and frees its memory; the environment stays built
+```
+
+If the worker dies, or you call [`kill!`](@ref), the next task starts a new process, without
+the old one's state. Use `lock(exclusive(worker)) do ... end` when you need the worker to
+yourself, for example to attribute its output to one task.
+
 ## Letting the worker call Julia
 
 A value that JSON cannot represent, such as a function, a module or a struct,

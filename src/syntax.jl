@@ -10,7 +10,8 @@
 Strategy type for generating the scripts a [`Service`](@ref) sends to a worker.
 Subtypes implement [`syntax_name`](@ref), [`get_var_script`](@ref),
 [`put_var_script`](@ref), [`call_script`](@ref), [`get_attribute_script`](@ref)
-and [`get_attributes_script`](@ref).
+[`get_attributes_script`](@ref), [`library_suffix`](@ref) and
+[`import_library_script`](@ref).
 """
 abstract type ScriptSyntax end
 
@@ -35,6 +36,17 @@ function get_attribute_script end
 "A script expression listing the attribute names of an object."
 function get_attributes_script end
 
+"The file suffix of library source files in the worker's language, e.g. `\".py\"`."
+function library_suffix end
+
+"""
+A script that registers library code with the worker: `name` is the module name,
+`files` maps relative POSIX paths to source code, `origin` is where the library
+lives on the service side, and `package` says whether it is a directory of files
+rather than a single module.
+"""
+function import_library_script end
+
 "Script syntax for Python workers. Used by [`python`](@ref) services."
 struct PythonSyntax <: ScriptSyntax end
 
@@ -58,6 +70,40 @@ get_attribute_script(::GroovySyntax, obj, attr) =
     "try { $obj.$attr } catch (groovy.lang.MissingPropertyException e) { $obj.&$attr }"
 get_attributes_script(::GroovySyntax, obj) =
     "($obj.metaClass.methods*.name + $obj.metaClass.properties*.name).unique()"
+
+library_suffix(::PythonSyntax) = ".py"
+library_suffix(::GroovySyntax) = ".groovy"
+
+# A single-quoted string literal valid in both Python and Groovy (where it does
+# not interpolate), keeping non-ASCII text as it is.
+function _quote(s::AbstractString)
+    io = IOBuffer()
+    print(io, '\'')
+    for c in s
+        if c == '\\'; print(io, "\\\\")
+        elseif c == '\''; print(io, "\\'")
+        elseif c == '\n'; print(io, "\\n")
+        elseif c == '\r'; print(io, "\\r")
+        elseif c == '\t'; print(io, "\\t")
+        elseif iscntrl(c); print(io, "\\x", string(UInt32(c), base=16, pad=2))
+        else print(io, c)
+        end
+    end
+    print(io, '\'')
+    return String(take!(io))
+end
+
+function import_library_script(::PythonSyntax, name, files, origin, package)
+    entries = join(("$(_quote(k)): $(_quote(v))" for (k, v) in files), ", ")
+    return "from appose.library import register as _appose_register\n" *
+           "_appose_register($(_quote(name)), {$entries}, $(_quote(origin)), $(package ? "True" : "False"))\n"
+end
+
+function import_library_script(::GroovySyntax, name, files, origin, package)
+    entries = isempty(files) ? ":" : join(("$(_quote(k)): $(_quote(v))" for (k, v) in files), ", ")
+    return "org.apposed.appose.GroovyLibraries.register($(_quote(name)), [$entries], " *
+           "$(_quote(origin)), $package)\n"
+end
 
 const SYNTAXES = ScriptSyntax[PythonSyntax(), GroovySyntax()]
 
@@ -138,4 +184,83 @@ function call(svc::Service, fn::AbstractString, args...)
         push!(names, name)
     end
     return result(wait_for(task(svc, call_script(syn, fn, names); inputs)))
+end
+
+## Libraries
+
+"""
+    import_library!(svc, name; path=nothing, source=nothing) -> svc
+
+Register library code with the worker, so that tasks can import it by `name`
+with the worker language's usual import (`import name` in Python).
+
+Give the library either as a `path`, or directly as `source`, but not both:
+
+- `path`: a single source file (a module), or a directory of source files
+  (a package, with subdirectories as subpackages);
+- `source`: a string of source code (a module), or a `Dict` mapping relative
+  POSIX paths such as `"__init__.py"` and `"sub/mod.py"` to source code (a
+  package).
+
+The source is read now and sent to the worker, so later changes on disk are not
+seen unless the library is registered again. Registering changed source evicts
+the previously imported module and its state; registering unchanged source does
+nothing. Registration alone imports nothing: the first task to import the library
+does. A module stays imported in the worker, so its module-level state, such as a
+loaded model, persists across tasks without `task.export`.
+
+Before the service starts, registration happens during worker startup, before the
+[`init!`](@ref) script runs. Afterwards it runs as a task, and this function waits
+for it. Needs a [`ScriptSyntax`](@ref) on the service, and a worker that supports
+libraries, such as appose-python 0.13.
+"""
+function import_library!(svc::Service, name::AbstractString;
+                         path::Union{AbstractString, Nothing}=nothing,
+                         source::Union{AbstractString, AbstractDict, Nothing}=nothing)
+    occursin(r"^[A-Za-z_][A-Za-z0-9_]*$", name) ||
+        throw(ArgumentError("Invalid library name: $name"))
+    syn = _require_syntax(svc)
+    (path === nothing) == (source === nothing) &&
+        throw(ArgumentError("Exactly one of path or source must be given"))
+    suffix = library_suffix(syn)
+    if source !== nothing
+        origin = "<appose>/$name"
+        if source isa AbstractString
+            files = Dict(name * suffix => String(source))
+            origin *= suffix
+            package = false
+        else
+            files = Dict{String, String}(String(k) => String(v) for (k, v) in source)
+            package = true
+        end
+    else
+        full = abspath(path)
+        if isfile(full)
+            files = Dict(basename(full) => read(full, String))
+            package = false
+        elseif isdir(full)
+            files = Dict{String, String}()
+            for (root, _, names) in walkdir(full)
+                for n in names
+                    endswith(n, suffix) || continue
+                    f = joinpath(root, n)
+                    "__pycache__" in splitpath(f) && continue
+                    files[replace(relpath(f, full), '\\' => '/')] = read(f, String)
+                end
+            end
+            package = true
+        else
+            throw(ArgumentError("No such file or directory: $full"))
+        end
+        origin = replace(full, '\\' => '/')
+    end
+    # Sort for a stable script, so that re-registering unchanged source is a no-op.
+    sorted = Pair{String, String}[k => files[k] for k in sort!(collect(keys(files)))]
+    script = import_library_script(syn, name, sorted, origin, package)
+    if svc.process === nothing
+        push!(svc.libraries, script)
+    else
+        wait_for(task(svc, script))
+    end
+    return svc
 end
