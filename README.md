@@ -29,7 +29,8 @@ For more about Appose as a whole, see https://apposed.org.
 
 This is the **Julia implementation of Appose**. It is a client: it builds
 environments and drives Appose workers, such as the Python worker provided by
-the [`appose`](https://github.com/apposed/appose-python) package.
+the [`appose`](https://github.com/apposed/appose-python) package. It is also a
+worker: `julia_worker()` runs Julia scripts as tasks, for services in any language.
 
 ## How do I use it?
 
@@ -167,7 +168,7 @@ This table compares Appose.jl with the reference [appose-python](https://github.
 | Handshake and version check (`HELLO`) | ✅ incompatible workers are rejected; `APPOSE_SKIP_VERSION_CHECK=1` skips the check |
 | Calls from the worker into the service (exports, `CALL`/`REPLY`) | ✅ functions, modules and structs passed as inputs; needs a worker that supports `CALL` |
 | Libraries (`import_library!`) and `ResidentWorker` | ✅ libraries need a worker that supports them |
-| Julia worker (running Julia scripts as the worker) | ❌ |
+| Julia worker (`julia_worker()` runs Julia scripts as the worker) | ✅ no libraries |
 
 ## Issue tracker
 

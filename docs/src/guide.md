@@ -293,6 +293,44 @@ If the worker dies, or you call [`kill!`](@ref), the next task starts a new proc
 the old one's state. Use `lock(exclusive(worker)) do ... end` when you need the worker to
 yourself, for example to attribute its output to one task.
 
+## A Julia worker
+
+Appose.jl can also be the worker. [`julia_worker`](@ref) starts a Julia process that runs
+task scripts written in Julia, with the same tasks, shared memory, proxies and exports as
+the Python worker:
+
+```julia
+svc = julia_worker()
+result(wait_for(task(svc, "sum(1:n)"; inputs=Dict("n" => 10))))   # 55
+
+wait_for(task(svc, """
+    total = 0
+    for i in 1:n
+        task.update("adding", i, n)
+        total += i
+    end
+    task.outputs["total"] = total
+    """; inputs=Dict("n" => 100)))
+```
+
+A script runs in a fresh module that has its inputs, the objects earlier tasks exported, and
+`task` as globals. `task` has `outputs`, `update(message, current, maximum)`, `cancel()`,
+`cancel_requested`, `fail(message)` and `export(name=value, ...)`. The value of the
+script's last expression becomes the `result` output, or the outputs if it is a `Dict`;
+an assignment or definition at the end gives no result. Loops at the top level may assign to
+globals, as in the REPL. Anything the script prints goes to stderr, since stdout carries the
+protocol; see [`error_lines`](@ref).
+
+Julia objects that JSON cannot represent stay in the worker, and the service gets a
+[`proxy`](@ref) of them. Functions and structs you pass as inputs reach the worker as
+callable proxies, as described under *Letting the worker call Julia*. Arrays in
+[`NDArray`](@ref)s are Julia arrays here, so the worker sees the same `size` as the service.
+`array`, `NDArray`, `SharedMemory`, `bytes` and `dispose!` are in scope.
+
+The worker process needs Appose.jl in its project, which is the active project unless you pass
+`project=`. It runs with `--threads=auto`, so a task busy in a loop can still be canceled.
+Libraries are not supported by Julia workers.
+
 ## Letting the worker call Julia
 
 A value that JSON cannot represent, such as a function, a module or a struct,

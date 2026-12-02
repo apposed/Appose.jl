@@ -538,6 +538,11 @@ function _export!(svc::Service, obj)
     end
 end
 
+_resolves_service_objects(::Service) = true
+_resolves_worker_objects(svc::Service) = svc.syntax !== nothing
+_service_object(svc::Service, var_name) = _exported(svc, var_name)
+_worker_object(svc::Service, var_name) = proxy(svc, var_name)
+
 function _exported(svc::Service, var_name::AbstractString)
     lock(svc.exports_lock) do
         haskey(svc.exports, var_name) || error("No such exported object: $var_name")

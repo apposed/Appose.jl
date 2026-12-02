@@ -328,26 +328,31 @@ _json_native(x) = x isa Union{Nothing, Missing, Bool, Number, AbstractString, Sy
                               AbstractDict, AbstractArray, Tuple, NamedTuple}
 
 """
-    decode(value, svc=nothing)
+    decode(value, context=nothing)
 
 Inverse of [`encode`](@ref): replace Appose objects in parsed JSON with
-[`SharedMemory`](@ref) and [`NDArray`](@ref). With a service `svc`, a
-reference to an object the service exported becomes that object again, and a
-reference to an object in the worker becomes a [`proxy`](@ref) of it (when the
-service has a [`ScriptSyntax`](@ref); otherwise the reference is left as it is).
+[`SharedMemory`](@ref) and [`NDArray`](@ref). With a `context`, a reference to
+an object that the other side exported is resolved too: for a [`Service`](@ref),
+a reference to one of its exports becomes that object again, and a reference to
+an object in the worker becomes a [`proxy`](@ref) of it (when the service has a
+[`ScriptSyntax`](@ref); otherwise the reference is left as it is).
 """
-decode(x, svc=nothing) = x
-decode(x::AbstractVector, svc=nothing) = Any[decode(v, svc) for v in x]
-function decode(x::AbstractDict, svc=nothing)
+decode(x, context=nothing) = x
+decode(x::AbstractVector, context=nothing) = Any[decode(v, context) for v in x]
+function decode(x::AbstractDict, context=nothing)
     atype = get(x, "appose_type", nothing)
     if atype == "shm"
         return SharedMemory(name=x["name"], rsize=x["rsize"])
     elseif atype == "ndarray"
         return NDArray(x["dtype"], collect(Int, x["shape"]); shm=decode(x["shm"]))
-    elseif atype == "service_object" && svc !== nothing
-        return _exported(svc, x["var_name"])
-    elseif atype == "worker_object" && svc !== nothing && svc.syntax !== nothing
-        return proxy(svc, x["var_name"])
+    elseif atype == "service_object" && _resolves_service_objects(context)
+        return _service_object(context, x["var_name"])
+    elseif atype == "worker_object" && _resolves_worker_objects(context)
+        return _worker_object(context, x["var_name"])
     end
-    return Dict{String, Any}(String(k) => decode(v, svc) for (k, v) in x)
+    return Dict{String, Any}(String(k) => decode(v, context) for (k, v) in x)
 end
+
+# What a decoding context can resolve. Services and workers add methods.
+_resolves_service_objects(::Any) = false
+_resolves_worker_objects(::Any) = false

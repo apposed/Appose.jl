@@ -105,7 +105,21 @@ function import_library_script(::GroovySyntax, name, files, origin, package)
            "$(_quote(origin)), $package)\n"
 end
 
-const SYNTAXES = ScriptSyntax[PythonSyntax(), GroovySyntax()]
+"Script syntax for Julia workers. Used by [`julia_worker`](@ref) services."
+struct JuliaSyntax <: ScriptSyntax end
+
+syntax_name(::JuliaSyntax) = "julia"
+get_var_script(::JuliaSyntax, name) = String(name)
+put_var_script(::JuliaSyntax, name, value_var_name) =
+    "$name = $value_var_name\ntask.export($name=$name)"
+call_script(::JuliaSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
+get_attribute_script(::JuliaSyntax, obj, attr) = "$obj.$attr"
+get_attributes_script(::JuliaSyntax, obj) = "String[string(n) for n in propertynames($obj)]"
+library_suffix(::JuliaSyntax) = ".jl"
+import_library_script(::JuliaSyntax, name, files, origin, package) =
+    throw(ArgumentError("Libraries are not supported for Julia workers"))
+
+const SYNTAXES = ScriptSyntax[PythonSyntax(), GroovySyntax(), JuliaSyntax()]
 
 """
     script_syntax(name) -> Union{ScriptSyntax, Nothing}
