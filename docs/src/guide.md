@@ -504,6 +504,80 @@ propertynames(counter)     # lists the attributes
 Arguments and results must be JSON-serializable, an `ApposeArray` or a
 `SharedMemory`; a proxy cannot return live references to other worker objects.
 
+## Kernels in a Julia worker
+
+A Julia worker can run compute kernels on data it shares with the caller, with no
+copy through the pipe. The caller allocates [`ApposeArray`](@ref)s, which are shared
+memory; the worker views them with `array`, computes, and writes the result in place.
+The caller can be in any language. This Python caller runs the kernel script
+`kernel.jl` on a Julia worker:
+
+```python
+import shutil
+import numpy as np
+import appose
+from appose.service import Service, TaskStatus
+
+# A Julia worker is any process that speaks the Appose protocol, so this runs
+# Julia with a project that has Appose.jl and the packages the kernel loads.
+service = Service(".", [shutil.which("julia"), "--threads=auto,1", "--project=examples",
+                        "-e", "using Appose; Appose.run_worker()"])
+
+# NumPy arrays that live in shared memory.
+with appose.NDArray("float32", [1_000_003]) as x, appose.NDArray("float32", [1_000_003]) as y:
+    x.ndarray()[:] = np.random.rand(1_000_003)
+    y.ndarray()[:] = 0
+    task = service.task(open("kernel.jl").read(), inputs={"a": 2.0, "x": x, "y": y})
+    task.wait_for()                    # does not raise: check the status
+    assert task.status == TaskStatus.COMPLETE, task.error
+    print(y.ndarray()[:3])             # the worker wrote into y: no copy came back
+service.close()
+```
+
+From Julia, the same is a few lines. The kernel script is a task script, so it is
+sent as text, and the worker runs it with `a`, `x` and `y` as globals:
+
+```julia
+using Appose
+using Appose: array
+
+x = ApposeArray(rand(Float32, 1_000_003))      # shared memory, filled from a Julia array
+y = ApposeArray(zeros(Float32, 1_000_003))
+
+open(julia_worker(project="examples")) do svc  # a Julia worker with the kernel packages
+    wait_for(task(svc, read("kernel.jl", String); a=2f0, x, y))
+end
+array(y)[1:3]                                  # the worker's result, already here
+```
+
+The kernel itself, in `kernel.jl`, is ordinary Julia. This one vectorizes with
+[SIMD.jl](https://github.com/eschnett/SIMD.jl):
+
+```julia
+using SIMD
+
+xs, ys, a = array(x), array(y), Float32(a)   # array: a Julia Array viewing the shared memory
+n = length(xs)
+@inbounds for i in 1:8:(n - 7)
+    ys[VecRange{8}(i)] = a * xs[VecRange{8}(i)] + ys[VecRange{8}(i)]   # 8 floats at a time
+end
+@inbounds for i in (n - n % 8 + 1):n         # the remaining elements
+    ys[i] += a * xs[i]
+end
+nothing                                       # the output is the shared memory itself
+```
+
+On a GPU, only the middle of the script changes: upload with `MtlArray(xs)` or
+`CuArray(xs)`, compute, and `copyto!(ys, dy)` to put the result back into the shared
+memory. A [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl)
+kernel does the same on the CPU or either GPU by changing its `backend`. The
+[`examples/`](https://github.com/apposed/Appose.jl/tree/main/examples) folder has
+complete, commented kernels for SIMD.jl, KernelAbstractions.jl, Metal.jl and
+CUDA.jl, and both callers, with instructions.
+
+To avoid paying the start-up and compile cost on every call, run the kernels in a
+[`ResidentWorker`](@ref): the worker stays up, and the compiled kernels with it.
+
 ## Libraries
 
 [`import_library!`](@ref) sends library code to the worker, so tasks can import it by
@@ -575,8 +649,9 @@ protocol; see [`error_lines`](@ref).
 
 Julia objects that JSON cannot represent stay in the worker, and the service gets a
 [`proxy`](@ref) of them. Functions and structs you pass as inputs reach the worker as
-callable proxies, as described under *Letting the worker call Julia*. Arrays in
-[`ApposeArray`](@ref)s are Julia arrays here, so the worker sees the same `size` as the service.
+callable proxies, as described under *Letting the worker call Julia*. An
+[`ApposeArray`](@ref) input arrives as an `ApposeArray`; call `array` on it for a Julia
+`Array` viewing the same shared memory, with the same `size` as in the service.
 `array`, `ApposeArray`, `SharedMemory`, `bytes` and `dispose!` are in scope.
 
 The worker process needs Appose.jl in its project, which is the active project unless you pass
