@@ -90,7 +90,8 @@ run to completion, with an `error` message:
 ```
 
 `HELLO`, which newer workers send first, identifies the worker. Appose.jl keeps it in
-[`worker_info`](@ref). `CRASH` is not sent by workers: a service reports it
+[`worker_info`](@ref), and kills a worker whose `version` has a different
+major.minor than [`Appose.APPOSE_VERSION`](@ref). `CRASH` is not sent by workers: a service reports it
 itself when a worker dies with tasks pending.
 
 ## Shared memory in messages

@@ -89,6 +89,7 @@ wait_for(::Service)
 is_alive
 returncode
 worker_info
+Appose.APPOSE_VERSION
 invalid_lines
 error_lines
 debug!

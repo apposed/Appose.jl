@@ -50,7 +50,11 @@ updates via communication over pipes (stdin and stdout).
 
 `args` is the command line launching the worker, run in directory `cwd`.
 `env` maps extra environment variables for the worker; a value of `nothing`
-unsets the variable. Most programs get a service from an
+unsets the variable. A worker that identifies itself with a `HELLO` response
+must implement the same major.minor Appose version as [`APPOSE_VERSION`](@ref),
+or it is killed and its tasks crash; with `require_hello=true`, a worker that
+never identifies itself is rejected too. Set `APPOSE_SKIP_VERSION_CHECK=1` to
+skip these checks. Most programs get a service from an
 [`Environment`](@ref) rather than constructing one directly.
 
 A service still running when Julia exits is closed, and killed if its worker
@@ -75,6 +79,7 @@ mutable struct Service <: AbstractService
     invalid_lines::Vector{String}
     error_lines::Vector{String}
     closing::Bool
+    require_hello::Bool
     temp_files::Vector{String}
 end
 
@@ -84,7 +89,8 @@ const _service_count = Threads.Atomic{Int}(0)
 const exit_timeout = Ref{Union{Float64, Nothing}}(5.0)
 
 function Service(cwd::AbstractString, args::AbstractVector{<:AbstractString};
-                 env::AbstractDict = Dict{String, Union{String, Nothing}}())
+                 env::AbstractDict = Dict{String, Union{String, Nothing}}(),
+                 require_hello::Bool = false)
     Service(String(cwd),
             Dict{String, Union{String, Nothing}}(string(k) => v === nothing ? nothing : string(v) for (k, v) in env),
             String.(args),
@@ -92,7 +98,7 @@ function Service(cwd::AbstractString, args::AbstractVector{<:AbstractString};
             Dict{String, Task}(), ReentrantLock(),
             nothing, nothing, ReentrantLock(), Base.Task[],
             nothing, nothing, nothing, nothing, nothing,
-            String[], String[], false, String[])
+            String[], String[], false, require_hello, String[])
 end
 
 function _register_task!(svc::Service, task::Task)
@@ -417,6 +423,47 @@ function _join_threads(svc::Service, timeout::Union{Real, Nothing})
     return true
 end
 
+## Version compatibility
+
+"""
+    Appose.APPOSE_VERSION
+
+The major.minor version of the Appose protocol this package implements.
+A worker that reports its version in a `HELLO` response must implement the
+same major.minor version. (Workers only identify themselves from
+appose-python 0.13, so older, released workers are accepted without a check.)
+"""
+const APPOSE_VERSION = "0.13"
+
+# The "major.minor" of a version string, e.g. "0.13" for "0.13.2", "0.13.0.dev0"
+# or "0.13.1-SNAPSHOT"; nothing if unparseable.
+function _minor(version::AbstractString)::Union{String, Nothing}
+    m = match(r"^(\d+)\.(\d+)", version)
+    return m === nothing ? nothing : "$(m[1]).$(m[2])"
+end
+
+function _handle_hello(svc::Service, hello::Dict{String, Any})
+    svc.worker_info = hello
+    worker_version = string(get(hello, "version", nothing))
+    _minor(worker_version) == APPOSE_VERSION && return
+    implementation = get(hello, "implementation", "worker")
+    _reject_worker(svc, "$implementation $worker_version is incompatible with " *
+                        "Appose.jl, which implements Appose $APPOSE_VERSION: " *
+                        "the worker must also implement Appose $APPOSE_VERSION.x.")
+end
+
+# Shut down an incompatible worker, crashing its tasks with the reason.
+function _reject_worker(svc::Service, reason::AbstractString)
+    if !isempty(get(ENV, "APPOSE_SKIP_VERSION_CHECK", ""))
+        _debug_service(svc, "<ignoring incompatible worker> $reason")
+        return
+    end
+    svc.incompatibility = "$reason Set APPOSE_SKIP_VERSION_CHECK=1 to skip this check."
+    _debug_service(svc, "<incompatible worker> $(svc.incompatibility)")
+    _kill_tree(svc.process)
+    return
+end
+
 ## Worker I/O
 
 function _send(svc::Service, request::AbstractDict)
@@ -477,9 +524,16 @@ function _handle_response(svc::Service, line::AbstractString)
     _debug_service(svc, line) # Echo the line to the debug listener.
     rtype = parse_response_type(get(response, "responseType", nothing))
     if rtype == HELLO
-        svc.worker_info = response
+        _handle_hello(svc, response)
         return
-    elseif rtype == CALL
+    end
+    if svc.worker_info === nothing && svc.incompatibility === nothing && svc.require_hello
+        _reject_worker(svc, "Worker did not identify itself, so it probably predates " *
+                            "Appose 0.13; this service requires Appose $APPOSE_VERSION.x.")
+    end
+    # Ignore anything further from a worker we have rejected.
+    svc.incompatibility === nothing || return
+    if rtype == CALL
         # This service exports no objects for the worker to call into.
         _send(svc, Dict{String, Any}(
             "requestType" => string(REPLY),
@@ -587,6 +641,10 @@ function start!(t::Task)
         t.status == INITIAL || error("Task is not in the INITIAL state")
         svc.closing && error("Service is closing; no new task can start")
         t.status = QUEUED
+    end
+    if svc.incompatibility !== nothing
+        crash!(t, svc.incompatibility)
+        return t
     end
     # Note: A task joins the service's registry only once started, so that
     # tasks never started neither accumulate there nor crash with the worker.
