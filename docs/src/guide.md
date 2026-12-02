@@ -244,13 +244,13 @@ Some libraries insist on running on the worker's main thread. Pass
 ## Shared memory
 
 [`SharedMemory`](@ref) is a block of memory shared by processes, and
-[`NDArray`](@ref) is an array stored in one. Both work on Linux, macOS and
+[`ApposeArray`](@ref) is an array stored in one. Both work on Linux, macOS and
 Windows, and both can be sent to and received from workers as task inputs
 and outputs.
 
 ```julia
 A = rand(Float32, 4, 3)
-nd = NDArray(A)            # new shared memory, holding a copy of A
+nd = ApposeArray(A)            # new shared memory, holding a copy of A
 B = array(nd)              # a Julia Array viewing it: no copy
 ```
 
@@ -258,7 +258,7 @@ Shapes follow NumPy's C order, the reverse of Julia's `size`:
 `nd.shape == [3, 4]` for a `(4, 3)` Julia array. This is what lets Julia and
 NumPy share memory without transposing.
 
-Arrays the worker creates arrive as `NDArray`s in `outputs`; use
+Arrays the worker creates arrive as `ApposeArray`s in `outputs`; use
 [`array`](@ref) to view them. Call [`dispose!`](@ref) on blocks you created
 when you are done: on Linux and macOS this removes them from the system,
 while on Windows a block disappears when no process has it any more.
@@ -301,7 +301,7 @@ fetch(counter.total)       # reads the attribute
 propertynames(counter)     # lists the attributes
 ```
 
-Arguments and results must be JSON-serializable, an `NDArray` or a
+Arguments and results must be JSON-serializable, an `ApposeArray` or a
 `SharedMemory`; a proxy cannot return live references to other worker objects.
 
 ## Libraries
@@ -376,8 +376,8 @@ protocol; see [`error_lines`](@ref).
 Julia objects that JSON cannot represent stay in the worker, and the service gets a
 [`proxy`](@ref) of them. Functions and structs you pass as inputs reach the worker as
 callable proxies, as described under *Letting the worker call Julia*. Arrays in
-[`NDArray`](@ref)s are Julia arrays here, so the worker sees the same `size` as the service.
-`array`, `NDArray`, `SharedMemory`, `bytes` and `dispose!` are in scope.
+[`ApposeArray`](@ref)s are Julia arrays here, so the worker sees the same `size` as the service.
+`array`, `ApposeArray`, `SharedMemory`, `bytes` and `dispose!` are in scope.
 
 The worker process needs Appose.jl in its project, which is the active project unless you pass
 `project=`. It runs with `--threads=auto,1`: the extra, interactive thread reads requests, so a task busy in a loop can still be canceled.

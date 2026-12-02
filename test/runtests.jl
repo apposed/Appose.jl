@@ -1,6 +1,6 @@
 using Appose
 # The names Appose does not export, which the tests use unqualified.
-using Appose: is_error, is_finished, RequestType, ResponseType, TaskEvent, is_terminal, set_status!,
+using Appose: NDArray, is_error, is_finished, RequestType, ResponseType, TaskEvent, is_terminal, set_status!,
     kill!, is_alive, returncode, worker_info, invalid_lines, error_lines, debug!, init!,
     env!, syntax!, import_library!, environment, exclusive, PixiTool, pixi_tool!, install!,
     self_update!, tool_version, is_installed, call, WorkerProxy, ScriptSyntax,
@@ -90,7 +90,7 @@ end
                 task.outputs["result"] = data
                 """))
             nd = t.outputs["result"]
-            @test nd isa NDArray
+            @test nd isa ApposeArray
             A = array(nd)
             @test size(A) == _size
             @test eltype(A) == T

@@ -121,4 +121,4 @@ themselves, only where to find it:
 }
 ```
 
-[`SharedMemory`](@ref) and [`NDArray`](@ref) encode to and decode from these.
+[`SharedMemory`](@ref) and [`ApposeArray`](@ref) encode to and decode from these.

@@ -18,14 +18,14 @@ module Appose
 export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED,
        TaskException, Service, task, start!, listen!, wait_for, cancel!, result, close!,
        get_var, put_var, proxy, julia_worker, ResidentWorker, release!,
-       SharedMemory, NDArray,
+       SharedMemory, ApposeArray,
        @appose, @python_str, @groovy_str, @julia_str, with_worker
 
 # The rest of the supported API is public, though not exported (Julia 1.11+). The
 # `public` keyword is a syntax error before 1.11, hence the eval.
 @static if VERSION >= v"1.11.0-DEV.469"
     eval(Meta.parse("""
-        public is_finished, is_error, TaskEvent, ResponseType, current_worker,
+        public NDArray, is_finished, is_error, TaskEvent, ResponseType, current_worker,
                kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
                debug!, init!, env!, syntax!, import_library!, call, WorkerProxy,
                ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,

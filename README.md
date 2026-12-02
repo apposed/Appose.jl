@@ -108,14 +108,14 @@ wait_for(t)                           # throws TaskException on failure or cance
 
 ### Sharing memory
 
-An `NDArray` lives in shared memory, so Julia and Python work on the same
+An `ApposeArray` lives in shared memory, so Julia and Python work on the same
 bytes: nothing is copied in either direction. Shapes follow NumPy's C order,
 which is the reverse of Julia's `size`, so a Julia `(4, 3)` array is a NumPy
 `(3, 4)` array with no transposition.
 
 ```julia
 A = rand(Float32, 4, 3)
-nd = NDArray(A)                           # copies A into new shared memory
+nd = ApposeArray(A)                           # copies A into new shared memory
 
 t = wait_for(task(svc, """
     a = image.ndarray()
@@ -163,7 +163,7 @@ so the features marked as needing a newer worker are checked against a real one.
 |---|---|
 | Tasks: inputs, outputs, listeners, progress, cancel, `queue="main"` | ✅ |
 | Services: start, `close!`, `kill!`, `wait_for`, exit codes, debug output, crash reports | ✅ |
-| Shared memory: `SharedMemory`, `NDArray` on Linux, macOS and Windows | ✅ |
+| Shared memory: `SharedMemory`, `ApposeArray` on Linux, macOS and Windows | ✅ |
 | `get_var`, `put_var`, `call`, proxies (Python and Groovy syntax) | ✅ |
 | Environments: pixi builder, `wrap`, named sub-environments, lazy environments | ✅ |
 | `python`, `groovy`, `java` and generic `service` launchers | ✅ |

@@ -92,9 +92,9 @@
         wait_for(t)
     end
 
-    @testset "NDArray in and out" begin
+    @testset "ApposeArray in and out" begin
         A = Float32[1 2 3; 4 5 6]
-        nd = NDArray(A)
+        nd = ApposeArray(A)
         t = wait_for(task(svc, """
             a = nd.ndarray()
             a *= 2
@@ -103,7 +103,7 @@
             """; inputs=Dict("nd" => nd)))
         @test t.outputs["shape"] == [3, 2]
         out = t.outputs["out"]
-        @test out isa NDArray
+        @test out isa ApposeArray
         @test array(out) == 2A
 
         t = wait_for(task(svc, """

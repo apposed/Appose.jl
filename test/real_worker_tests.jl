@@ -121,7 +121,7 @@ else
     end
 
     @testset "shared memory, variables, calls" begin
-        A = Float32[1 2 3; 4 5 6]; nd = NDArray(A)
+        A = Float32[1 2 3; 4 5 6]; nd = ApposeArray(A)
         t = wait_for(task(svc, "a = nd.ndarray(); a *= 2; task.outputs['shape'] = list(a.shape)"; inputs=Dict("nd" => nd)))
         @test t.outputs["shape"] == [3, 2]; @test array(nd) == 2A
         put_var(svc, "answer", 42); @test get_var(svc, "answer") == 42

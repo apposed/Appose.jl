@@ -136,7 +136,7 @@
 
     @testset "shared memory arrays" begin
         A = Float32[1 2 3; 4 5 6]
-        nd = NDArray(A)
+        nd = ApposeArray(A)
         t = run("""
             a = array(nd)
             a .*= 2
@@ -147,7 +147,7 @@
         @test array(nd) == 2A              # changed in place, through shared memory
         @test array(result(t)) == 2A
         t = run("""
-            nd2 = NDArray("int32", [2, 3])
+            nd2 = ApposeArray("int32", [2, 3])
             array(nd2) .= 9
             nd2
             """)

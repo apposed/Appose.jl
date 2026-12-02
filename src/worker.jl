@@ -161,7 +161,7 @@ function _run(t::WorkerTask)
     w = t.worker
     try
         m = Module(:ApposeTask)
-        Core.eval(m, :(import Appose: NDArray, SharedMemory, array, bytes, dispose!))
+        Core.eval(m, :(import Appose: ApposeArray, NDArray, SharedMemory, array, bytes, dispose!))
         _bind!(m, "task", t)
         lock(w.lock) do
             for (k, v) in w.exports
@@ -352,7 +352,7 @@ function _run_startup_script(w::Worker, env_var::AbstractString, label::Abstract
     (path === nothing || !isfile(path)) && return
     try
         m = Module(:ApposeInit)
-        Core.eval(m, :(import Appose: NDArray, SharedMemory, array, bytes, dispose!))
+        Core.eval(m, :(import Appose: ApposeArray, NDArray, SharedMemory, array, bytes, dispose!))
         _eval_script(m, read(path, String))
         Base.invokelatest(_export_public!, w, m)
         rm(path; force=true)

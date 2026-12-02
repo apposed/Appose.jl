@@ -195,6 +195,7 @@ release!
 
 ```@docs
 SharedMemory
+ApposeArray
 NDArray
 bytes
 array
