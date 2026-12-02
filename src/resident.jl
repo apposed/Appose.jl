@@ -123,3 +123,24 @@ function kill!(w::ResidentWorker)
 end
 
 Base.close(w::ResidentWorker) = release!(w)
+
+"""
+    open(w::ResidentWorker) -> ResidentWorker
+    open(f, w::ResidentWorker)
+
+Build the environment if needed and start the worker, as the first task would, and
+return `w`. With a function, call `f(w)`, then [`release!`](@ref) the worker, even if
+`f` throws, and return `f`'s result.
+"""
+Base.open(w::ResidentWorker) = (service(w); w)
+function Base.open(f::Function, w::ResidentWorker)
+    open(w)
+    try
+        return f(w)
+    finally
+        close(w)
+    end
+end
+
+"Whether the worker process is currently running, the same as [`is_alive`](@ref)."
+Base.isopen(w::ResidentWorker) = is_alive(w)

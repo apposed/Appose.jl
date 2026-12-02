@@ -118,3 +118,32 @@ end
     @test close(svc; timeout=30) == 0
     @test !is_alive(svc)
 end
+
+@testset "open and isopen" begin
+    svc = julia_worker()
+    @test !isopen(svc)
+    @test open(svc) === svc
+    @test isopen(svc)
+    @test fetch(task(svc, "1 + 1")) == 2
+    close(svc; timeout=30)
+    @test !isopen(svc)
+
+    # The do block closes the service afterward, and returns the block's value.
+    kept = nothing
+    value = open(julia_worker(); timeout=30) do s
+        kept = s
+        @test isopen(s)
+        fetch(task(s, "5 + 6"))
+    end
+    @test value == 11
+    @test !isopen(kept)
+
+    # It closes the service when the block throws, too.
+    kept = nothing
+    @test_throws ErrorException open(julia_worker(); timeout=30) do s
+        kept = s
+        fetch(task(s, "1"))
+        error("boom")
+    end
+    @test !isopen(kept)
+end

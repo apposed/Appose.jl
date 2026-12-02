@@ -133,6 +133,17 @@ svc = julia_worker(env)                # needs Appose.jl in its project; see jul
 [`python(env, args...)`](@ref python) with arguments instead launches Python
 with those arguments, for things like `python(env, "-m", "pip", "install", "x")`.
 
+A service follows the usual open and close protocol: [`open`](@ref Base.open(::Appose.Service))
+starts the worker, [`isopen`](@ref Base.isopen(::Appose.Service)) says whether it is running,
+and [`close`](@ref Base.close(::Appose.Service)) shuts it down. With a function,
+`open` closes the service for you, even if the function throws:
+
+```julia
+open(julia_worker(); timeout=30) do svc
+    fetch(task(svc, "5 + 6"))     # 11
+end                               # the worker is closed here
+```
+
 A service starts its worker when you create the first task. Call
 [`start!`](@ref) to start earlier, after registering a [`debug!`](@ref)
 callback so no event is missed:

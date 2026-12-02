@@ -268,6 +268,42 @@ function start!(svc::Service)
     return svc
 end
 
+"""
+    open(svc::Service) -> Service
+    open(f, svc::Service; timeout=nothing)
+
+Launch the worker process, as [`start!`](@ref) does, and return `svc`. With a
+function, call `f(svc)`, then [`close`](@ref) the service, even if `f` throws, and
+return `f`'s result:
+
+```julia
+open(julia_worker()) do svc
+    fetch(task(svc, "5 + 6"))
+end
+```
+
+`timeout` is passed to `close`, so that the worker is killed if it has not exited
+by then. Without a `timeout`, the worker is left to finish its pending tasks and
+exit by itself.
+"""
+Base.open(svc::Service) = start!(svc)
+function Base.open(f::Function, svc::Service; timeout::Union{Real, Nothing}=nothing)
+    start!(svc)
+    try
+        return f(svc)
+    finally
+        close(svc; timeout)
+    end
+end
+
+"""
+    isopen(svc::Service) -> Bool
+
+Whether the worker process is running, the same as [`is_alive`](@ref).
+It is `false` for a service not yet opened.
+"""
+Base.isopen(svc::Service) = is_alive(svc)
+
 _require_process(svc::Service) =
     svc.process === nothing && error("Service has not been started")
 
