@@ -19,7 +19,7 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        RequestType, ResponseType, TaskEvent, TaskException, is_terminal,
        Service, task, start!, listen!, wait_for, cancel!, result, set_status!,
        close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
-       debug!, init!, env!, syntax!, import_library!, ResidentWorker, environment, exclusive, release!, get_var, put_var, call, proxy, WorkerProxy,
+       debug!, init!, env!, syntax!, import_library!, ResidentWorker, environment, exclusive, release!, julia_worker, get_var, put_var, call, proxy, WorkerProxy,
        ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
        Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
        Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap, activate,
@@ -48,6 +48,7 @@ include("scheme.jl")
 include("environment.jl")
 include("builder.jl")
 include("resident.jl")
+include("worker.jl")
 
 """
     start_python_service() -> Service

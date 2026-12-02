@@ -148,6 +148,15 @@ Appose.ProxyMember
 Base.propertynames(::WorkerProxy)
 ```
 
+## Julia worker
+
+```@docs
+julia_worker
+Appose.run_worker
+Appose.JuliaSyntax
+Appose.WorkerTask
+```
+
 ## Resident workers
 
 ```@docs
