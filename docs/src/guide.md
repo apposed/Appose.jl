@@ -252,6 +252,15 @@ propertynames(counter)     # lists the attributes
 Arguments and results must be JSON-serializable, an `NDArray` or a
 `SharedMemory`; a proxy cannot return live references to other worker objects.
 
+## Version compatibility
+
+Appose.jl implements Appose `0.13` ([`Appose.APPOSE_VERSION`](@ref)). Newer
+workers announce their implementation and version in a `HELLO` response, and
+Appose.jl kills a worker whose major.minor version differs, crashing its tasks
+with an explanatory message. Released workers that send no `HELLO` are accepted,
+unless the service was created with `require_hello=true`. Set the environment
+variable `APPOSE_SKIP_VERSION_CHECK=1` to skip the check.
+
 ## Differences from appose-python
 
 Appose.jl follows [appose-python](https://github.com/apposed/appose-python)
