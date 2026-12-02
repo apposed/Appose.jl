@@ -77,3 +77,15 @@ end
     @test_throws ArgumentError groovy"1 + 1"svc
     close!(svc)
 end
+
+@static if VERSION >= v"1.11.0-DEV.469"
+    @testset "public API" begin
+        for name in (:python, :build, :call, :array, :is_finished, :TaskEvent, :current_worker)
+            @test Base.ispublic(Appose, name)
+            @test !Base.isexported(Appose, name)
+        end
+        @test Base.isexported(Appose, :task) && Base.ispublic(Appose, :task)
+        # Internals stay private.
+        @test !Base.ispublic(Appose, :set_status!) && !Base.ispublic(Appose, :handle_response!)
+    end
+end

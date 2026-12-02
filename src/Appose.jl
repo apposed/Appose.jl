@@ -21,6 +21,26 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        SharedMemory, NDArray,
        @appose, @python_str, @groovy_str, @julia_str, with_worker
 
+# The rest of the supported API is public, though not exported (Julia 1.11+). The
+# `public` keyword is a syntax error before 1.11, hence the eval.
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Meta.parse("""
+        public is_finished, is_error, TaskEvent, ResponseType, current_worker,
+               kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
+               debug!, init!, env!, syntax!, import_library!, call, WorkerProxy,
+               ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
+               environment, exclusive, PixiTool, pixi_tool!, install!, self_update!,
+               tool_version, is_installed,
+               Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
+               Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap,
+               activate, pixi, python, groovy, java, service, appose_envs_dir, is_built,
+               add_build_listener!, conda!, pypi!, name!, base!, channels!, flags!,
+               content!, file!, url!, lock_content!, lock_file!, lock_url!, scheme!,
+               bin_paths!, append_system_path!, subscribe_progress!, subscribe_output!,
+               subscribe_error!, bytes, array, dispose!
+        """))
+end
+
 using JSON
 using UUIDs
 using ScopedValues
