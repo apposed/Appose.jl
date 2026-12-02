@@ -45,22 +45,22 @@
     function _win_map(name::AbstractString, nbytes::Integer, create::Bool)::_WinMapping
         FILE_MAP_WRITE = UInt32(0x0002)
         PAGE_READWRITE = UInt32(0x04)
-        ERROR_ALREADY_EXISTS = UInt32(183)
         handle = if create
             invalid_handle = reinterpret(Ptr{Cvoid}, typemax(UInt))
-            # CreateFileMapping leaves the last error alone on success, so clear
-            # any stale ERROR_ALREADY_EXISTS before the call that may set it.
-            ccall((:SetLastError, "kernel32"), stdcall, Cvoid, (UInt32,), UInt32(0))
+            # Detect an existing block by trying to open it. (CreateFileMapping's
+            # ERROR_ALREADY_EXISTS is unreliable here: Julia's own Win32 calls can
+            # overwrite the thread's last error before we get to read it.)
+            existing = ccall((:OpenFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
+                             (UInt32, Cint, Cwstring), FILE_MAP_WRITE, 0, name)
+            if existing != C_NULL
+                ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), existing)
+                error("Shared memory already exists: $name")
+            end
             h = ccall((:CreateFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
                       (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, UInt32, UInt32, Cwstring),
                       invalid_handle, C_NULL, PAGE_READWRITE,
                       UInt32(UInt64(nbytes) >> 32), UInt32(UInt64(nbytes) & 0xffffffff), name)
-            err = Libc.GetLastError()
-            h == C_NULL && Base.windowserror("CreateFileMappingW", err)
-            if err == ERROR_ALREADY_EXISTS
-                ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), h)
-                error("Shared memory already exists: $name")
-            end
+            h == C_NULL && Base.windowserror("CreateFileMappingW")
             h
         else
             h = ccall((:OpenFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
