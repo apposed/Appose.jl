@@ -42,6 +42,41 @@ jobs:
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+  real-worker:
+    # The released appose predates libraries, calls from the worker and the HELLO
+    # handshake, so the main test job checks those against fake workers. This job
+    # runs the real-worker tests against appose-python's main branch.
+    name: appose-python main - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macOS-latest
+          - windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install appose-python from main
+        shell: bash
+        run: |
+          python -m pip install https://github.com/apposed/appose-python/archive/refs/heads/main.zip numpy
+          echo "APPOSE_TEST_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        env:
+          APPOSE_REQUIRE_REAL_WORKER: '1'
   docs:
     name: Documentation
     runs-on: ubuntu-latest
