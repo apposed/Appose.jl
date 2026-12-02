@@ -191,6 +191,8 @@ ResidentWorker
 environment
 exclusive
 release!
+Base.open(::ResidentWorker)
+Base.isopen(::ResidentWorker)
 ```
 
 ## Shared memory
