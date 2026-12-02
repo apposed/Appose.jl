@@ -87,3 +87,16 @@ end
     @test array(nd) == 10 .* A
     dispose!(nd)
 end
+
+@testset "Generated names are unique even when each testset starts with the same RNG state" begin
+    # @testset restores the global RNG, so names derived from it would repeat.
+    names = String[]
+    for _ in 1:3
+        @testset begin
+            shm = SharedMemory(create=true, rsize=8)
+            push!(names, shm.name)
+            dispose!(shm)
+        end
+    end
+    @test allunique(names)
+end

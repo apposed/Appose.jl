@@ -132,7 +132,15 @@ function _create_shared_memory(name::AbstractString, nbytes::Integer)::Vector{UI
     end
 end
 
-_new_shm_name() = (Sys.iswindows() ? "wnsm_" : "psm_") * bytes2hex(rand(UInt8, 4))
+# Names must be unique across processes and must not come from the global RNG:
+# @testset (and users calling seed!) reset it, which repeats names, and on
+# Windows a name stays taken until its mapping is released.
+const _SHM_COUNTER = Threads.Atomic{Int}(0)
+function _new_shm_name()
+    n = Threads.atomic_add!(_SHM_COUNTER, 1)
+    id = string(getpid(), base=16) * string(time_ns() & 0xffffffffff, base=16) * string(n, base=16)
+    return (Sys.iswindows() ? "wnsm_" : "psm_") * id
+end
 
 """
     SharedMemory(; name=nothing, create=false, rsize=0)
