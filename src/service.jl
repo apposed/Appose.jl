@@ -81,6 +81,9 @@ mutable struct Service <: AbstractService
     closing::Bool
     require_hello::Bool
     temp_files::Vector{String}
+    exports::Dict{String, Any}
+    exports_lock::ReentrantLock
+    export_count::Int
 end
 
 const _service_count = Threads.Atomic{Int}(0)
@@ -98,7 +101,8 @@ function Service(cwd::AbstractString, args::AbstractVector{<:AbstractString};
             Dict{String, Task}(), ReentrantLock(),
             nothing, nothing, ReentrantLock(), Base.Task[],
             nothing, nothing, nothing, nothing, nothing,
-            String[], String[], false, require_hello, String[])
+            String[], String[], false, require_hello, String[],
+            Dict{String, Any}(), ReentrantLock(), 0)
 end
 
 function _register_task!(svc::Service, task::Task)
@@ -467,7 +471,7 @@ end
 ## Worker I/O
 
 function _send(svc::Service, request::AbstractDict)
-    encoded = JSON.json(encode(request))
+    encoded = JSON.json(encode(request, obj -> _export!(svc, obj)))
     lock(svc.stdin_lock) do
         io = svc.stdin
         (io === nothing || !isopen(io)) && error("Service input stream is closed")
@@ -518,6 +522,66 @@ function _stderr_loop(svc::Service, io::IO)
     return
 end
 
+## Calls from the worker into exported objects
+
+# Export a value JSON cannot represent, so that the worker can reach it
+# remotely: the worker receives a reference and calls back with CALL.
+function _export!(svc::Service, obj)
+    lock(svc.exports_lock) do
+        var_name = "_appose_service_$(svc.export_count)"
+        svc.export_count += 1
+        svc.exports[var_name] = obj
+        return Dict{String, Any}("appose_type" => "service_object", "var_name" => var_name)
+    end
+end
+
+function _exported(svc::Service, var_name::AbstractString)
+    lock(svc.exports_lock) do
+        haskey(svc.exports, var_name) || error("No such exported object: $var_name")
+        return svc.exports[var_name]
+    end
+end
+
+function _get_attribute(obj, name::AbstractString)
+    obj isa AbstractDict && haskey(obj, name) && return obj[name]
+    return getproperty(obj, Symbol(name))
+end
+
+_attribute_names(obj::AbstractDict) = String[string(k) for k in keys(obj)]
+_attribute_names(obj) = String[string(n) for n in propertynames(obj)]
+
+# Perform an operation the worker requested on an exported object, and send
+# the outcome back to the worker as a REPLY.
+function _handle_call(svc::Service, request::AbstractDict)
+    reply = Dict{String, Any}("requestType" => string(REPLY), "call" => get(request, "call", nothing))
+    try
+        obj = _exported(svc, request["var"])
+        op = get(request, "op", nothing)
+        result = if op == "get"
+            _get_attribute(obj, request["name"])
+        elseif op == "call"
+            args = decode(get(request, "args", Any[]), svc)
+            Base.invokelatest(obj, args...)
+        elseif op == "dir"
+            _attribute_names(obj)
+        else
+            error("Invalid call operation: $op")
+        end
+        reply["result"] = result
+        _send(svc, reply)
+    catch e
+        delete!(reply, "result")
+        reply["error"] = sprint(showerror, e, catch_backtrace())
+        try
+            _send(svc, reply)
+        catch e2
+            # The worker is unreachable; there is nobody left to tell.
+            _debug_service(svc, sprint(showerror, e2))
+        end
+    end
+    return nothing
+end
+
 function _handle_response(svc::Service, line::AbstractString)
     response = JSON.parse(line; dicttype=Dict{String, Any})
     response isa AbstractDict || throw(ArgumentError("response is not a JSON object"))
@@ -534,12 +598,9 @@ function _handle_response(svc::Service, line::AbstractString)
     # Ignore anything further from a worker we have rejected.
     svc.incompatibility === nothing || return
     if rtype == CALL
-        # This service exports no objects for the worker to call into.
-        _send(svc, Dict{String, Any}(
-            "requestType" => string(REPLY),
-            "call" => get(response, "call", nothing),
-            "error" => "Appose.jl services do not support calls from the worker",
-        ))
+        # The worker is calling into an exported object. Handle it on its own
+        # task, so that this loop stays free to process other responses.
+        errormonitor(Threads.@spawn _handle_call(svc, response))
         return
     end
     uuid = get(response, "task", nothing)
@@ -768,7 +829,7 @@ function handle_response!(task::Task, response::AbstractDict)
         decode_error = nothing
         if outputs !== nothing
             try
-                decoded = decode(outputs)
+                decoded = decode(outputs, svc isa Service ? svc : nothing)
             catch e
                 decode_error = "Service could not decode the task's COMPLETION response:\n" *
                                sprint(showerror, e, catch_backtrace())
