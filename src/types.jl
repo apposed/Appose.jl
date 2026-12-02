@@ -2,6 +2,13 @@
 ## These mirror TaskStatus, RequestType, ResponseType, TaskEvent and
 ## TaskException in appose-python's service.py.
 
+"""
+    TaskStatus
+
+The state of a task: `INITIAL`, `QUEUED`, `RUNNING`, or one of the finished
+states `COMPLETE`, `CANCELED`, `FAILED` and `CRASHED`.
+See [`is_finished`](@ref) and [`is_error`](@ref).
+"""
 @enum TaskStatus begin
     # Order / Int value is used for status priority sorting.
     INITIAL

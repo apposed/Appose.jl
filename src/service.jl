@@ -380,13 +380,17 @@ function kill!(svc::Service)
 end
 
 """
-    wait_for(svc::Service, timeout=nothing) -> Int
+    wait_for(svc::Service) -> Int
+    wait_for(svc::Service, timeout::Real) -> Int
 
 Wait for the worker process to terminate and all its output to be reported.
 Returns its exit code. Throws [`Appose.TimeoutError`](@ref TimeoutError)
 after `timeout` seconds, if one is given.
 """
-function wait_for(svc::Service, timeout::Union{Real, Nothing}=nothing)
+wait_for(svc::Service) = _wait_for(svc, nothing)
+wait_for(svc::Service, timeout::Real) = _wait_for(svc, timeout)
+
+function _wait_for(svc::Service, timeout::Union{Real, Nothing})
     _require_process(svc)
     p = svc.process
     if timeout === nothing
@@ -614,6 +618,9 @@ function listen!(t::Task, listener::Function)
     end
     return t
 end
+
+# Allows `listen!(t) do event ... end`.
+listen!(listener::Function, t::Task) = listen!(t, listener)
 
 function _raise_if_failed(t::Task)
     if t.status == FAILED

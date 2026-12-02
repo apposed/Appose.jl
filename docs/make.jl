@@ -14,6 +14,9 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
+        "Guide" => "guide.md",
+        "Worker protocol" => "protocol.md",
+        "API reference" => "api.md",
     ],
 )
 

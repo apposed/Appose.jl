@@ -26,6 +26,14 @@
         @test [(e.message, e.current, e.maximum) for e in updates] ==
               [("step", 0, 3), ("step", 1, 3), ("step", 2, 3)]
         @test all(e -> e.task === t, events)
+        # The do-block form of listen!
+        seen = String[]
+        t2 = task(svc, "7")
+        listen!(t2) do event
+            push!(seen, string(event.response_type))
+        end
+        wait_for(t2)
+        @test seen == ["LAUNCH", "COMPLETION"]
         # Listeners can only be added before a task starts.
         @test_throws ErrorException listen!(t, e -> nothing)
         # The debug callback saw the traffic.
@@ -45,6 +53,11 @@
     @testset "inputs" begin
         t = wait_for(task(svc, "task.outputs['sum'] = a + b"; inputs=Dict("a" => 2, "b" => 3)))
         @test t.outputs["sum"] == 5
+    end
+
+    @testset "queue on the main thread" begin
+        t = wait_for(task(svc, "import threading; threading.current_thread().name"; queue="main"))
+        @test result(t) == "MainThread"
     end
 
     @testset "failure" begin

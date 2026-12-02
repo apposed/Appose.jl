@@ -54,7 +54,9 @@ url!(b::Builder, u::AbstractString) = content!(b, _read_url(u))
 
 "Pin package versions with the lock file `content`."
 lock_content!(b::Builder, text::AbstractString) = (_cfg(b).lock_content = String(text); b)
+"Pin package versions with the lock file at `path`."
 lock_file!(b::Builder, path::AbstractString) = lock_content!(b, read(path, String))
+"Pin package versions with the lock file at a URL."
 lock_url!(b::Builder, u::AbstractString) = lock_content!(b, _read_url(u))
 
 "Set the configuration [`Scheme`](@ref), or its name, instead of detecting it from content."
