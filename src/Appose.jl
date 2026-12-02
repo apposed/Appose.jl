@@ -6,7 +6,7 @@ cooperation with shared memory.
 
 The steps for using Appose are:
 
-1. Build an `Environment` with the dependencies you need.
+1. Build an [`Environment`](@ref) with the dependencies you need.
 2. Create a [`Service`](@ref) linked to a *worker*, which runs in its own process.
 3. Execute scripts on the worker by creating [`task`](@ref)s.
 4. Receive status updates from the task asynchronously via [`listen!`](@ref) callbacks.
@@ -21,6 +21,12 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
        close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
        debug!, init!, env!, syntax!, get_var, put_var, call, proxy, WorkerProxy,
        ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
+       Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
+       Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap, activate,
+       pixi, python, groovy, java, service, appose_envs_dir, is_built, add_build_listener!,
+       conda!, pypi!, name!, base!, channels!, flags!, content!, file!, url!,
+       lock_content!, lock_file!, lock_url!, scheme!, bin_paths!, append_system_path!,
+       subscribe_progress!, subscribe_output!, subscribe_error!,
        SharedMemory, NDArray, bytes, array, dispose!,
        start_python_service, register_task!, lookup_task, execute!, handle_response!
 
@@ -29,12 +35,18 @@ using UUIDs
 using Mmap
 # TODO: Make into an extension package
 using CondaPkg
+using Downloads
+using SHA: sha256
+import pixi_jll
 
 include("types.jl")
 include("shm.jl")
 include("service.jl")
 include("syntax.jl")
 include("proxy.jl")
+include("scheme.jl")
+include("environment.jl")
+include("builder.jl")
 
 """
     start_python_service() -> Service

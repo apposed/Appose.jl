@@ -157,3 +157,4 @@ end
 include("shm_tests.jl")
 include("service_tests.jl")
 include("syntax_tests.jl")
+include("environment_tests.jl")
