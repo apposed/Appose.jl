@@ -48,12 +48,16 @@
         ERROR_ALREADY_EXISTS = UInt32(183)
         handle = if create
             invalid_handle = reinterpret(Ptr{Cvoid}, typemax(UInt))
+            # CreateFileMapping leaves the last error alone on success, so clear
+            # any stale ERROR_ALREADY_EXISTS before the call that may set it.
+            ccall((:SetLastError, "kernel32"), stdcall, Cvoid, (UInt32,), UInt32(0))
             h = ccall((:CreateFileMappingW, "kernel32"), stdcall, Ptr{Cvoid},
                       (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, UInt32, UInt32, Cwstring),
                       invalid_handle, C_NULL, PAGE_READWRITE,
                       UInt32(UInt64(nbytes) >> 32), UInt32(UInt64(nbytes) & 0xffffffff), name)
-            h == C_NULL && Base.windowserror("CreateFileMappingW")
-            if Libc.GetLastError() == ERROR_ALREADY_EXISTS
+            err = Libc.GetLastError()
+            h == C_NULL && Base.windowserror("CreateFileMappingW", err)
+            if err == ERROR_ALREADY_EXISTS
                 ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), h)
                 error("Shared memory already exists: $name")
             end
