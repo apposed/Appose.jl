@@ -51,6 +51,7 @@ Here is a minimal example for calling into Python from Julia:
 
 ```julia
 using Appose
+using Appose: array, build, call, conda!, dispose!, is_finished, name!, python
 
 b = Appose.pixi()
 name!(b, "demo")                          # lives under ~/.local/share/appose/demo
@@ -68,6 +69,7 @@ updates and cancelation:
 
 ```julia
 using Appose
+using Appose: array, build, call, conda!, dispose!, is_finished, name!, python
 
 golden_ratio = """
 # Approximate the golden ratio using the Fibonacci sequence.

@@ -1,4 +1,16 @@
 using Appose
+# The names Appose does not export, which the tests use unqualified.
+using Appose: is_error, is_finished, RequestType, ResponseType, TaskEvent, is_terminal, set_status!,
+    kill!, is_alive, returncode, worker_info, invalid_lines, error_lines, debug!, init!,
+    env!, syntax!, import_library!, environment, exclusive, PixiTool, pixi_tool!, install!,
+    self_update!, tool_version, is_installed, call, WorkerProxy, ScriptSyntax,
+    PythonSyntax, GroovySyntax, script_syntax, Environment, EnvStatus, BuildException,
+    BuildListener, LazyEnvironment, Builder, PixiBuilder, SimpleBuilder, build, rebuild,
+    status, delete, wrap, activate, pixi, python, groovy, java, service, appose_envs_dir,
+    is_built, add_build_listener!, conda!, pypi!, name!, base!, channels!, flags!,
+    content!, file!, url!, lock_content!, lock_file!, lock_url!, scheme!, bin_paths!,
+    append_system_path!, subscribe_progress!, subscribe_output!, subscribe_error!, bytes,
+    array, dispose!, current_worker
 using Test
 using Random
 using CondaPkg

@@ -18,6 +18,7 @@ The steps for using Appose are:
 
 ```julia
 using Appose
+using Appose: build, conda!, name!, python      # not exported by default
 
 b = Appose.pixi()
 name!(b, "demo")

@@ -15,8 +15,14 @@ by building it, or by wrapping a directory you already have.
 [`PixiBuilder`](@ref) builds with [pixi](https://pixi.sh), using the binary
 from `pixi_jll`. Configure it with chainable `!` functions, then [`build`](@ref):
 
+Appose exports only its everyday names. The rest, such as the builder functions, is
+reached as `Appose.name`, or imported as in the examples here.
+
 ```julia
 using Appose
+using Appose: LazyEnvironment, PixiTool, array, build, call, channels!, conda!, debug!,
+    environment, groovy, import_library!, init!, java, name!, pixi_tool!, pypi!,
+    python, service, wrap
 
 b = Appose.pixi()
 name!(b, "my-env")                       # a directory under appose_envs_dir()

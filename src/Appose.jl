@@ -13,23 +13,13 @@ The steps for using Appose are:
 """
 module Appose
 
-# We don't export Task, because that collides with Base.Task. Reference Appose.Task instead.
+# Only the everyday API is exported; the rest is reached as Appose.name. In particular,
+# we don't export Task, because that collides with Base.Task: use Appose.Task.
 export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED,
-       is_error, is_finished,
-       RequestType, ResponseType, TaskEvent, TaskException, is_terminal,
-       Service, task, start!, listen!, wait_for, cancel!, result, set_status!,
-       close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
-       debug!, init!, env!, syntax!, import_library!, ResidentWorker, environment, exclusive, release!, julia_worker,
-       PixiTool, pixi_tool!, install!, self_update!, tool_version, is_installed, get_var, put_var, call, proxy, WorkerProxy,
-       ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
-       Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
-       Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap, activate,
-       pixi, python, groovy, java, service, appose_envs_dir, is_built, add_build_listener!,
-       conda!, pypi!, name!, base!, channels!, flags!, content!, file!, url!,
-       lock_content!, lock_file!, lock_url!, scheme!, bin_paths!, append_system_path!,
-       subscribe_progress!, subscribe_output!, subscribe_error!,
-       SharedMemory, NDArray, bytes, array, dispose!,
-       @appose, @python_str, @groovy_str, @julia_str, with_worker, current_worker
+       TaskException, Service, task, start!, listen!, wait_for, cancel!, result, close!,
+       get_var, put_var, proxy, julia_worker, ResidentWorker, release!,
+       SharedMemory, NDArray,
+       @appose, @python_str, @groovy_str, @julia_str, with_worker
 
 using JSON
 using UUIDs
