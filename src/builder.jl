@@ -173,15 +173,51 @@ PyPI packages. Declare the environment with [`conda!`](@ref) and
 
 For programmatic builds the `appose` conda package is added automatically,
 so the environment can run Python workers. The pixi executable is the one
-provided by `pixi_jll`.
+provided by `pixi_jll`, unless you ask for a downloaded one with [`pixi_tool!`](@ref).
 """
 mutable struct PixiBuilder <: Builder
     cfg::BuilderConfig
     conda_packages::Vector{String}
     pypi_packages::Vector{String}
+    tool::Union{PixiTool, Nothing} # a downloaded pixi, instead of pixi_jll's
 end
 
-PixiBuilder() = PixiBuilder(BuilderConfig(), String[], String[])
+PixiBuilder() = PixiBuilder(BuilderConfig(), String[], String[], nothing)
+
+"""
+    pixi_tool!(b::PixiBuilder, tool=PixiTool()) -> b
+
+Build with a pixi that Appose downloads and keeps up to date (see [`PixiTool`](@ref)),
+instead of the binary from `pixi_jll`. The first build downloads it if it is missing,
+reporting progress to [`subscribe_progress!`](@ref) subscribers, and checks for a newer
+release at most once a day (see [`self_update!`](@ref)).
+"""
+pixi_tool!(b::PixiBuilder, tool::PixiTool=PixiTool()) = (b.tool = tool; b)
+
+# The pixi to run: its command line, and the environment to run it in.
+function _pixi_command(b::PixiBuilder)
+    if b.tool === nothing
+        base = pixi_jll.pixi()
+        return String[base.exec...], base.env
+    end
+    return String[b.tool.command], nothing
+end
+
+_pixi_path(b::PixiBuilder) = b.tool === nothing ? pixi_jll.pixi_path : b.tool.command
+
+# Make sure a downloaded pixi is installed and current, throwing BuildException if not.
+function _ensure_pixi(b::PixiBuilder)
+    b.tool === nothing && return
+    subscribers = _cfg(b).progress_subscribers
+    progress = (cur, tot) -> foreach(f -> f("Downloading pixi", cur, tot), subscribers)
+    try
+        _ensure_tool(b.tool, progress)
+    catch e
+        e isa BuildException && rethrow()
+        throw(BuildException(b, "Could not set up pixi: " * sprint(showerror, e)))
+    end
+    return
+end
 
 env_type(::PixiBuilder) = "pixi"
 
@@ -246,8 +282,9 @@ end
 # Run pixi with the given arguments, forwarding its output to subscribers.
 function _pixi(b::PixiBuilder, args::AbstractString...)
     cfg = _cfg(b)
-    base = pixi_jll.pixi()
-    cmd = Cmd(Cmd(String[base.exec; collect(String, args); cfg.flags]); env=base.env, ignorestatus=true)
+    _ensure_pixi(b)
+    exec, env = _pixi_command(b)
+    cmd = Cmd(Cmd(String[exec; collect(String, args); cfg.flags]); env=env, ignorestatus=true)
     isempty(cfg.env_vars) || (cmd = addenv(cmd, cfg.env_vars...))
     out = Pipe(); err = Pipe()
     proc = run(pipeline(cmd; stdout=out, stderr=err); wait=false)
@@ -275,7 +312,8 @@ _manifest(dir) = isfile(joinpath(dir, "pyproject.toml")) ? joinpath(dir, "pyproj
 function _pixi_environment(b::PixiBuilder, dir::AbstractString)::Environment
     dir = abspath(dir)
     manifest = _manifest(dir)
-    run_args = [pixi_jll.pixi_path, "run", "--manifest-path", manifest]
+    _ensure_pixi(b)
+    run_args = [_pixi_path(b), "run", "--manifest-path", manifest]
     env_bin(name) = joinpath(dir, ".pixi", "envs", name, "bin")
     function activator(name)
         _pixi(b, "install", "--manifest-path", manifest, "--environment", name)

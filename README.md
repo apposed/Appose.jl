@@ -42,7 +42,8 @@ pkg> add https://github.com/apposed/Appose.jl
 
 Workers run in separate processes inside an *environment*. Appose.jl builds
 environments with [pixi](https://pixi.sh) (a pixi binary is provided by
-`pixi_jll`, so nothing else needs installing), or uses one you already have.
+`pixi_jll`, so nothing else needs installing; or have Appose download and update
+one with `pixi_tool!`), or uses one you already have.
 
 ## Examples
 
@@ -163,7 +164,7 @@ This table compares Appose.jl with the reference [appose-python](https://github.
 | Environments: pixi builder, `wrap`, named sub-environments, lazy environments | ✅ |
 | `python`, `groovy`, `java` and generic `service` launchers | ✅ |
 | `uv` and `mamba` builders | 🚫 Non-goal: pixi installs both conda and PyPI packages, and `wrap` accepts existing conda, mamba, uv and venv environments |
-| Downloading or updating build tools | ❌ uses the `pixi_jll` binary |
+| Downloading or updating build tools | ✅ `pixi_tool!(b)` downloads pixi and updates it daily; `pixi_jll` is the default |
 | Service `init!` script | ⚠️ needs a worker newer than the released `appose` 0.7.0 |
 | Handshake and version check (`HELLO`) | ✅ incompatible workers are rejected; `APPOSE_SKIP_VERSION_CHECK=1` skips the check |
 | Calls from the worker into the service (exports, `CALL`/`REPLY`) | ✅ functions, modules and structs passed as inputs; needs a worker that supports `CALL` |

@@ -29,6 +29,24 @@ env = build(b)
 Programmatic builds add the `appose` conda package automatically, so the
 environment can run Python workers.
 
+By default pixi comes from `pixi_jll`, a fixed version that needs no network to install.
+To have Appose download pixi and keep it up to date instead, as the other Appose
+implementations do, give the builder a [`PixiTool`](@ref):
+
+```julia
+pixi_tool!(b)                            # pixi under appose_envs_dir()/.pixi/bin
+pixi_tool!(b, PixiTool("/opt/tools"))    # or in a directory of your choosing
+env = build(b)                           # the first build downloads pixi, if missing
+```
+
+The download reports progress to [`subscribe_progress!`](@ref) subscribers. At most once a day,
+[`self_update!`](@ref) checks for a newer release (`pixi self-update`), and it always
+brings pixi up to at least `Appose.PIXI_VERSION`. A failed update, such as when you are offline,
+is a warning, and the build carries on with the installed pixi. Set `APPOSE_PIXI_AUTO_UPDATE=false`,
+or `APPOSE_TOOL_AUTO_UPDATE=false` for all tools, to turn the daily check off. You can
+also call [`install!`](@ref), [`tool_version`](@ref) and [`is_installed`](@ref) on a tool yourself.
+Unpacking uses the system `tar`.
+
 Alternatively, declare the environment in a configuration file (`pixi.toml`,
 `pyproject.toml` or `environment.yml`) from a path, a URL, or text:
 

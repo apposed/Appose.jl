@@ -66,6 +66,19 @@ subscribe_error!
 env!(::Builder, ::AbstractDict)
 ```
 
+## Build tools
+
+```@docs
+PixiTool
+pixi_tool!
+install!
+self_update!
+tool_version
+is_installed
+Appose.PIXI_VERSION
+Appose.UPDATE_INTERVAL
+```
+
 ## Configuration schemes
 
 ```@docs
