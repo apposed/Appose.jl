@@ -411,6 +411,52 @@ get_var(svc, "answer")        # 42
 call(svc, "max", 3, 9, 4)     # 9
 ```
 
+### The service as a dictionary
+
+A service is also an `AbstractDict{String, Any}` over the worker's exported
+variables, so the usual dictionary syntax does the same as `put_var` and `get_var`:
+
+```julia
+svc["answer"] = 42                     # put_var(svc, "answer", 42)
+svc["answer"]                          # get_var(svc, "answer"): 42
+svc["missing"]                         # throws TaskException: the worker has no such variable
+
+haskey(svc, "answer")                  # true
+get(svc, "missing", 0)                 # 0: the default, when the worker has no such variable
+get(() -> 0, svc, "missing")           # 0: or a function that makes the default, run only if needed
+get!(svc, "counter", 0)                # 0: and now the worker has counter = 0
+
+# A task sees exported variables as globals, so both sides share them:
+fetch(task(svc, "answer + counter"))   # 42
+svc["total"] = fetch(task(svc, "answer * 2"))
+```
+
+The variables can be listed and iterated, as with any dictionary:
+
+```julia
+keys(svc)                              # ["answer", "counter", "total"], sorted
+length(svc)                            # 3
+for (name, value) in svc               # fetches each value from the worker
+    println(name, " = ", value)
+end
+Dict(svc)                              # a Julia Dict with all of them
+```
+
+Keep in mind how this differs from a `Dict` in your own process:
+
+- Every operation is a task, so it takes a round trip to the worker, and
+  iterating fetches every value. For one variable, index it rather than
+  collecting the whole dictionary.
+- Only *exported* variables are listed: those set with `svc[name] = value` or
+  `put_var`, or exported by a script with `task.export`. A name that a script
+  merely assigns is not listed, though `svc[name]` can still read it.
+- Listing needs a script syntax that can do it. Python and Julia workers can;
+  a Groovy worker cannot, so `keys(svc)` throws an `ArgumentError` there, though
+  indexing, `haskey` and `get` still work.
+- There is no `delete!`, and a service is never copied or compared by its
+  contents: `==` and `hash` use identity, so putting a service in a `Set`
+  or as a key does not contact the worker.
+
 A [`proxy`](@ref) stands for an object in the worker, which must be exported
 with `task.export`. Method calls and attribute reads run as tasks:
 
