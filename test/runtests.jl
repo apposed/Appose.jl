@@ -1,17 +1,24 @@
 using Appose
 using Test
 using Random
+using CondaPkg
+
+"Start a Python worker in the test CondaPkg environment, which provides `appose`."
+function start_python_service()::Service
+    env = CondaPkg.withenv(() -> Dict{String, String}(ENV))
+    python_command = "import appose.python_worker; appose.python_worker.main()"
+    svc = Service(pwd(), [CondaPkg.which("python"), "-c", python_command]; env)
+    return start!(syntax!(svc, "python"))
+end
 
 @testset "Appose.jl Python Service" begin
     svc = start_python_service()
-    t = Appose.Task("task.outputs['answer'] = 6*7")
-    execute!(svc,t)
+    t = start!(task(svc, "task.outputs['answer'] = 6*7"))
     wait_for(t) # Test actually fails if you don't wait
     @test t.outputs["answer"] == 42
 
     # Test concurrent wait_for() on a single task.
-    t = Appose.Task("task.outputs['nohang'] = 1")
-    Appose.execute!(svc, t)
+    t = start!(task(svc, "task.outputs['nohang'] = 1"))
     done = Threads.Atomic{Bool}(false)
     waiter = Threads.@spawn begin
         Appose.wait_for(t)
@@ -24,12 +31,10 @@ using Random
     @test done[]  # False means it hung
     
     # 50 concurrent tasks on same service, confirm uuid dispatch
-    tasks = [ Appose.Task(
+    tasks = [ task(svc,
         "import time, random; time.sleep(0.05*random.random()); task.outputs['v']=$i*2")
               for i in 1:50 ]
-    for t in tasks
-        execute!(svc,t)
-    end
+    foreach(start!, tasks)
     for t in tasks
         wait_for(t)
     end
@@ -39,12 +44,10 @@ using Random
     end
 
     # Test mix of success and failure
-    tasks = [ Appose.Task(
+    tasks = [ task(svc,
         "import time, random; time.sleep(0.05*random.random()); task.outputs['sf']= 'even' if $i % 2 == 0 else odd") #Deliberate NameError
               for i in 1:50 ]
-    for t in tasks
-        execute!(svc,t)
-    end
+    foreach(start!, tasks)
     for (i, t) in enumerate(tasks)
         if i % 2 == 0
             wait_for(t)
@@ -64,18 +67,31 @@ using Random
 
     
     
-    # This tests closing the service. Run it last.
-    # Not yet implemented.
-    # closedtask = Appose.Task("import time; time.sleep(1); task.outputs['oops'] = 'finished'")
-    #execute!(closedtask)
-    #close!(svc)
-    #wait_for(closedtask)
-    
+    @testset "Python-created arrays" begin
+        for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64),
+            _size in ((2,), (2,3), (2,3,4), (2,3,4,5))
+            dtype = lowercase(string(T))
+            t = wait_for(task(svc, """
+                import appose
+                data = appose.NDArray("$dtype", $(collect(reverse(_size))))
+                data.ndarray()[$(zero.(_size))] = 123
+                task.outputs["result"] = data
+                """))
+            nd = t.outputs["result"]
+            @test nd isa NDArray
+            A = array(nd)
+            @test size(A) == _size
+            @test eltype(A) == T
+            @test first(A) == 123
+        end
+    end
+
+    close!(svc)
 end
 
 
 @testset "Many tasks complete" begin
-    tasks = [Appose.Task("noop") for _ in 1:50]
+    tasks = [Appose.Task(nothing, "noop") for _ in 1:50]
     @async begin
         for t in shuffle(tasks)
             Appose.set_status!(t, Appose.COMPLETE)
@@ -86,34 +102,6 @@ end
         @test t.status == Appose.COMPLETE
     end
 end
-
-@testset "Legacy concurrent tasks on same worker" begin
-    in, out = Appose.launch_python_apposed()
-
-    t1 = Threads.@spawn Appose.create_python_shared_memory(in, out, Int32, (4,))
-    t2 = Threads.@spawn Appose.create_python_shared_memory(in, out, Int32, (4,))
-    a = fetch(t1)
-    b = fetch(t2)
-    @test first(a) == 123
-    @test first(b) == 123
-end
-
-
-@testset "Legacy Appose.jl" begin
-    @testset "Shared Arrays" begin
-        in, out = Appose.launch_python_apposed()
-        for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float32, Float64),#, Bool),
-            _size in ((2,), (2,3), (2,3,4), (2,3,4,5))
-            shared_arr = Appose.create_python_shared_memory(in, out, T, _size)
-            @test size(shared_arr) == _size
-            @test eltype(shared_arr) == T
-            @test typeof(shared_arr) == Array{T, length(_size)}
-            @test first(shared_arr) == 123
-        end
-    end
-end
-
-
 
 @testset "TaskStatus enum" begin
     @test is_finished(COMPLETE)
@@ -127,7 +115,7 @@ end
     
     
     # Task with completion
-    t = Appose.Task("#This task completes")
+    t = Appose.Task(nothing, "#This task completes")
     @test t.status == Appose.INITIAL
     @test t.uuid != ""
     @test isempty(t.inputs)
@@ -142,7 +130,7 @@ end
     @test t.status == Appose.COMPLETE
 
     # Task with failure
-    t = Appose.Task("#This task fails")
+    t = Appose.Task(nothing, "#This task fails")
     @async begin
         sleep(0.05)
         t.error = "Task forced to fail."

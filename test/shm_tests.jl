@@ -67,27 +67,6 @@ end
     dispose!(nd)
 end
 
-@testset "Shared memory with Python" begin
-    in, out = Appose.launch_python_apposed()
-    A = Float64[1 2 3; 4 5 6]
-    nd = NDArray(A)
-    request = Appose.appose_execute("""
-        a = nd.ndarray()
-        a *= 10
-        task.outputs["shape"] = list(a.shape)
-        """, Dict{String, Any}("nd" => nd))
-    put!(in, Appose.encode(request))
-    while true
-        response = take!(out)
-        rtype = response["responseType"]
-        rtype == "FAILURE" && error("Python task failed: ", response["error"])
-        rtype == "COMPLETION" && (@test response["outputs"]["shape"] == [3, 2]; break)
-    end
-    # Python multiplied the array in place, through shared memory.
-    @test array(nd) == 10 .* A
-    dispose!(nd)
-end
-
 @testset "Generated names are unique even when each testset starts with the same RNG state" begin
     # @testset restores the global RNG, so names derived from it would repeat.
     names = String[]

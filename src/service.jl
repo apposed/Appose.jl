@@ -34,9 +34,6 @@ function Task(service::Union{AbstractService, Nothing}, script::AbstractString;
                 Dict{String, Any}(), INITIAL, nothing, Function[], Threads.Condition())
 end
 
-"A task not yet attached to a service; see [`execute!`](@ref)."
-Task(script::AbstractString; kwargs...) = Task(nothing, script; kwargs...)
-
 Base.show(io::IO, t::Task) =
     print(io, "Appose.Task(uuid=\"", t.uuid, "\", status=", t.status, ", error=", repr(t.error), ")")
 
@@ -111,9 +108,6 @@ function _register_task!(svc::Service, task::Task)
         svc.tasks[task.uuid] = task
     end
 end
-
-"Insert a task into the service's registry under its uuid."
-register_task!(svc::Service, task::Task) = _register_task!(svc, task)
 
 "Return the pending task with the given uuid, or `nothing`."
 function lookup_task(svc::Service, uuid::AbstractString)::Union{Task, Nothing}
@@ -904,15 +898,4 @@ function crash!(t::Task, error_text::AbstractString)
         notify(t.cv; all=true)
     end
     return
-end
-
-"""
-    execute!(svc::Service, task::Appose.Task)
-
-Attach a task created with `Appose.Task(script)` to a service and start it.
-"""
-function execute!(svc::Service, t::Task)
-    start!(svc)
-    t.service = svc
-    return start!(t)
 end

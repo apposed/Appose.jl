@@ -109,7 +109,6 @@ debug!
 init!
 env!(::Service, ::AbstractDict)
 Appose.exit_timeout
-start_python_service
 ```
 
 ## Tasks
@@ -122,11 +121,9 @@ listen!
 wait_for(::Appose.Task)
 result
 cancel!
-execute!
-handle_response!
+Appose.handle_response!
 Appose.crash!
 Appose.lookup_task
-Appose.register_task!
 TaskEvent
 TaskException
 Appose.TimeoutError
@@ -188,8 +185,6 @@ bytes
 array
 dispose!
 Appose.attach_shared_memory
-Appose.launch_python_apposed
-Appose.create_python_shared_memory
 Appose.encode
 Appose.decode
 ```

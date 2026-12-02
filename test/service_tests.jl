@@ -43,7 +43,7 @@
     @testset "task registry and uuids" begin
         # A task joins the registry only once started.
         t = task(svc, "1")
-        @test lookup_task(svc, t.uuid) === nothing
+        @test Appose.lookup_task(svc, t.uuid) === nothing
         # Uuids do not come from the global RNG, which @testset resets.
         Random.seed!(1); u1 = task(svc, "1").uuid
         Random.seed!(1); u2 = task(svc, "1").uuid
@@ -167,7 +167,7 @@
 end
 
 @testset "Task without a service" begin
-    t = Appose.Task("1 + 1"; inputs=Dict("a" => 1))
+    t = Appose.Task(nothing, "1 + 1"; inputs=Dict("a" => 1))
     @test t.service === nothing
     @test t.inputs == Dict("a" => 1)
     @test_throws ErrorException start!(t)
