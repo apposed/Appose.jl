@@ -444,12 +444,13 @@ variables, so the usual dictionary syntax does the same as `put_var` and `get_va
 ```julia
 svc["answer"] = 42                     # put_var(svc, "answer", 42)
 svc["answer"]                          # get_var(svc, "answer"): 42
-svc["missing"]                         # throws TaskException: the worker has no such variable
+svc["missing"]                         # throws KeyError: the worker has no such variable
 
 haskey(svc, "answer")                  # true
 get(svc, "missing", 0)                 # 0: the default, when the worker has no such variable
 get(() -> 0, svc, "missing")           # 0: or a function that makes the default, run only if needed
 get!(svc, "counter", 0)                # 0: and now the worker has counter = 0
+get(svc, "point.x", nothing)           # a dotted path reads an attribute of a variable
 
 # A task sees exported variables as globals, so both sides share them:
 fetch(task(svc, "answer + counter"))   # 42
@@ -478,6 +479,11 @@ Keep in mind how this differs from a `Dict` in your own process:
 - Listing needs a script syntax that can do it. Python and Julia workers can;
   a Groovy worker cannot, so `keys(svc)` throws an `ArgumentError` there, though
   indexing, `haskey` and `get` still work.
+- Only a variable or attribute that does not exist counts as missing. If a
+  value exists but computing it fails, as when a property getter of an object
+  in the worker raises an error, `svc[name]`, `get`, `haskey` and `get!` throw
+  a `TaskException` with the worker's error, rather than reporting the name as
+  missing. Crashes and cancelations are thrown in the same way.
 - There is no `delete!`, and a service is never copied or compared by its
   contents: `==` and `hash` use identity, so putting a service in a `Set`
   or as a key does not contact the worker.

@@ -167,20 +167,32 @@ end
     @testset "only a missing variable counts as missing" begin
         @test get(svc, "no_such_variable", :dflt) === :dflt
         @test !haskey(svc, "no_such_variable")
-        # Another failure is not "missing": it propagates from get, haskey and get!.
-        @test_throws TaskException get(svc, "error(\"boom\")", :dflt)
-        @test_throws TaskException haskey(svc, "error(\"boom\")")
-        @test_throws TaskException get!(svc, "error(\"boom\")", 0)
-        # Crashed and canceled lookups are not missing variables either.
-        syn = svc.syntax
-        for status in (Appose.CRASHED, Appose.CANCELED, Appose.COMPLETE)
-            t = Appose.Task(nothing, "x"); t.status = status; t.error = "UndefVarError: `v` not defined"
-            @test !Appose._is_missing_var(svc, TaskException("e", t), "v")
+        @test_throws KeyError svc["no_such_variable"]
+        # Names are data, not code: an expression is just a name that does not exist.
+        @test get(svc, "error(\"boom\")", :dflt) === :dflt
+        fetch(task(svc, """
+            struct Gauge; level::Int; end
+            function Base.getproperty(g::Gauge, s::Symbol)
+                s === :broken && return gauge_helper()      # UndefVarError for a missing helper
+                s === :gauge && return no_such_global       # UndefVarError naming nothing on the path
+                s === :fails && error("boom")
+                return getfield(g, s)
+            end
+            Base.propertynames(::Gauge) = (:level, :broken, :gauge, :fails)
+            task.export(gauge=Gauge(3))
+            """))
+        @test svc["gauge.level"] == 3
+        @test get(svc, "gauge.nothere", :dflt) === :dflt
+        @test !haskey(svc, "gauge.nothere")
+        @test get(svc, "gauge.level.nothere", :dflt) === :dflt
+        @test get(svc, "no_such_variable.level", :dflt) === :dflt
+        # A property that exists but fails to compute propagates, whatever the error names.
+        for name in ("gauge.broken", "gauge.gauge", "gauge.fails")
+            @test_throws TaskException get(svc, name, :dflt)
+            @test_throws TaskException haskey(svc, name)
+            @test_throws TaskException get!(svc, name, 0)
+            @test_throws TaskException svc[name]
         end
-        t = Appose.Task(nothing, "x"); t.status = Appose.FAILED; t.error = "UndefVarError: `v` not defined"
-        @test Appose._is_missing_var(svc, TaskException("e", t), "v")
-        @test !Appose._is_missing_var(svc, TaskException("e", t), "w")
-        @test !Appose._is_missing_var(svc, ErrorException("e"), "v")
     end
 
     @testset "a service is passed as a reference, and compares by identity" begin

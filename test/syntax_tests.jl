@@ -1,3 +1,7 @@
+# A syntax with only a name, to check the defaults.
+struct OtherSyntax <: Appose.ScriptSyntax end
+Appose.syntax_name(::OtherSyntax) = "other"
+
 @testset "ScriptSyntax" begin
     py = script_syntax("python")
     @test py isa PythonSyntax
@@ -15,6 +19,17 @@
     @test Appose.put_var_script(gr, "x", "_value") == "x = _value\ntask.export([x: x])"
     @test occursin("MissingPropertyException", Appose.get_attribute_script(gr, "obj", "attr"))
     @test occursin("metaClass", Appose.get_attributes_script(gr, "obj"))
+
+    # Lookup scripts take the names as string literals, not code.
+    for syn in (py, gr, Appose.JuliaSyntax())
+        s = Appose.lookup_script(syn, "a.b'c")
+        @test occursin("_appose_missing", s)
+        @test !occursin("a.b", s)
+    end
+    @test occursin("binding.hasVariable('a')", Appose.lookup_script(gr, "a.b"))
+    @test occursin("['b', 'c']", Appose.lookup_script(gr, "a.b.c"))
+    @test occursin("Symbol(\"a\")", Appose.lookup_script(Appose.JuliaSyntax(), "a"))
+    @test_throws ArgumentError Appose.lookup_script(OtherSyntax(), "a")
 end
 
 @testset "Service variables, calls, proxies" begin
@@ -40,13 +55,51 @@ end
     @test get(() -> 5, svc, "no_such_var") == 5
     @test get!(svc, "other", 0) == 7
     @test get!(svc, "fresh", 11) == 11 && svc["fresh"] == 11
-    @test_throws TaskException svc["no_such_var"]
+    @test_throws KeyError svc["no_such_var"]
     # Iteration lists the exported variables.
     @test sort(collect(keys(svc))) == ["answer", "fresh", "other"]
     @test length(svc) == 3 && !isempty(svc)
     @test Dict(svc) == Dict("answer" => 42, "other" => 7, "fresh" => 11)
     @test svc isa AbstractDict{String, Any}
     @test svc == svc && hash(svc) == hash(svc)
+    # A dict value stays whole, though the worker takes a final dict as outputs.
+    svc["config"] = Dict("x" => 1, "result" => 2)
+    @test svc["config"] == Dict("x" => 1, "result" => 2)
+    @test call(svc, "dict", Dict("k" => 2)) == Dict("k" => 2)
+    # Only a variable or attribute that does not exist is missing; an error in computing a
+    # value that exists propagates.
+    wait_for(task(svc, """
+        class Gauge:
+            def __init__(self):
+                self.level = 3
+            @property
+            def broken(self):
+                return self.dependency + 1      # AttributeError for 'dependency', not 'broken'
+            @property
+            def failing(self):
+                return gauge_helper()           # NameError for a missing helper
+            @property
+            def manual(self):
+                raise AttributeError()          # no name: 'manual' is in dir(), so not missing
+            def __getattr__(self, name):
+                if name == 'dynamic':
+                    return 'made'
+                raise AttributeError(name)      # no name or obj: missing unless dir() lists it
+        task.export(gauge=Gauge())
+        """))
+    @test svc["gauge.level"] == 3
+    @test haskey(svc, "gauge.level") && get(svc, "gauge.dynamic", nothing) == "made"
+    @test !haskey(svc, "gauge.nothere") && get(svc, "gauge.nothere", :dflt) === :dflt
+    @test get(svc, "gauge.level.nothere", :dflt) === :dflt   # missing further along the path
+    @test get(svc, "no_such_var.level", :dflt) === :dflt
+    @test_throws KeyError svc["gauge.nothere"]
+    for name in ("gauge.broken", "gauge.failing", "gauge.manual")
+        @test_throws TaskException get(svc, name, :dflt)
+        @test_throws TaskException haskey(svc, name)
+        @test_throws TaskException get!(svc, name, 0)
+        @test_throws TaskException svc[name]
+    end
+    @test !haskey(svc, "gauge.dependency")
     # Exported variables are visible to later tasks.
     @test result(wait_for(task(svc, "answer + 1"))) == 43
 

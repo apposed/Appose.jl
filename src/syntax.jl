@@ -29,18 +29,29 @@ function list_vars_script end
     result_script(syntax, expression)
 
 A script that evaluates `expression` and returns its value as the task's `result`, however
-the worker treats values of that kind. Most workers return the value as it is, which is the
-default; a Julia worker would take a `Dict` as the task's outputs, so it wraps the value.
+the worker treats values of that kind. The default returns the value as it is; the Python and
+Julia workers would take a dictionary as the task's outputs, so their syntaxes wrap the value.
 Applied to the scripts of [`get_var_script`](@ref), [`call_script`](@ref) and
 [`get_attribute_script`](@ref) where their results are read.
 """
 result_script(::ScriptSyntax, expr) = expr
 
 """
-Whether the error text of a failed [`get_var_script`](@ref) task says that the
-variable `name` does not exist, as opposed to any other failure.
+    lookup_script(syntax, name)
+
+A script that looks up the exported variable or dotted path `name` (such as
+`"counter.total"`) in the worker, and reports what it found through the task's outputs:
+the value as `result`, or `_appose_missing => true` if the variable, or an attribute
+along the path, does not exist. Any other error, such as one raised by a property getter
+that does exist, fails the task. The names are passed as string literals, not code.
+Used by `get`, `haskey`, `get!` and `getindex` on a service; a syntax without it throws
+`ArgumentError` from them.
 """
-function missing_var_error end
+lookup_script(syn::ScriptSyntax, name) =
+    throw(ArgumentError("Looking up variables is not supported for $(syntax_name(syn)) workers"))
+
+# The components of a dotted path such as "counter.total".
+_path(name) = String.(split(name, '.'))
 
 "A script expression retrieving the value of an exported variable."
 function get_var_script end
@@ -71,9 +82,6 @@ rather than a single module.
 """
 function import_library_script end
 
-# The first name in a dotted path such as "counter.total".
-_root(name) = String(first(split(name, '.')))
-
 "Script syntax for Python workers. Used by [`python`](@ref) services."
 struct PythonSyntax <: ScriptSyntax end
 
@@ -82,9 +90,41 @@ struct GroovySyntax <: ScriptSyntax end
 
 syntax_name(::PythonSyntax) = "python"
 get_var_script(::PythonSyntax, name) = String(name)
-missing_var_error(::PythonSyntax, err, name) =
-    occursin("NameError", err) && occursin("'$(_root(name))'", err) ||
-    (occursin('.', name) && occursin("AttributeError", err))
+# The final dict literal keeps a value that is itself a dict whole, since the Python worker
+# takes a final dict as the task's outputs.
+result_script(::PythonSyntax, expr) = "{'result': $expr}"
+# An AttributeError says the attribute is missing only if it is about this attribute of this
+# object (Python 3.10+ sets name and obj), and dir() does not list the attribute. Python
+# fills in name and obj from the outer lookup when a getter raises a bare AttributeError, so
+# the dir() check is what tells a failing property from a missing one. Anything else, such
+# as an error inside a property getter, propagates.
+function lookup_script(::PythonSyntax, name)
+    root, attrs = Iterators.peel(_path(name))
+    return """
+        _appose_g = globals()
+        _appose_b = _appose_g.get('__builtins__', {})
+        _appose_b = _appose_b if isinstance(_appose_b, dict) else vars(_appose_b)
+        _appose_found = $(_quote(root)) in _appose_g or $(_quote(root)) in _appose_b
+        if _appose_found:
+            _appose_v = _appose_g[$(_quote(root))] if $(_quote(root)) in _appose_g else _appose_b[$(_quote(root))]
+        for _appose_a in [$(join(_quote.(attrs), ", "))]:
+            if not _appose_found:
+                break
+            try:
+                _appose_v = getattr(_appose_v, _appose_a)
+            except AttributeError as _appose_e:
+                _appose_n = getattr(_appose_e, 'name', None)
+                if _appose_n is not None and (_appose_n != _appose_a or _appose_e.obj is not _appose_v):
+                    raise
+                if _appose_a in dir(_appose_v):
+                    raise
+                _appose_found = False
+        if _appose_found:
+            task.outputs['result'] = _appose_v
+        else:
+            task.outputs['_appose_missing'] = True
+        """
+end
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
 list_vars_script(::PythonSyntax) =
@@ -96,8 +136,26 @@ get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
 
 syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
-missing_var_error(::GroovySyntax, err, name) =
-    occursin("MissingPropertyException", err) && occursin(_root(name), err)
+# Untested: written against Groovy's Binding and MissingPropertyException APIs.
+function lookup_script(::GroovySyntax, name)
+    root, attrs = Iterators.peel(_path(name))
+    return """
+        def _apposeFound = binding.hasVariable($(_quote(root)))
+        def _apposeV = _apposeFound ? binding.getVariable($(_quote(root))) : null
+        for (_apposeA in [$(join(_quote.(attrs), ", "))]) {
+            if (!_apposeFound) break
+            try {
+                _apposeV = _apposeV."\${_apposeA}"
+            } catch (groovy.lang.MissingPropertyException e) {
+                if (e.property != _apposeA || (_apposeV != null && e.type != _apposeV.getClass())) throw e
+                _apposeFound = false
+            }
+        }
+        if (_apposeFound) task.outputs['result'] = _apposeV
+        else task.outputs['_appose_missing'] = true
+        null
+        """
+end
 put_var_script(::GroovySyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export([$name: $name])"
 list_vars_script(::GroovySyntax) =
@@ -149,8 +207,28 @@ syntax_name(::JuliaSyntax) = "julia"
 # A Julia worker takes a final Dict as the task's outputs, so a value that is a Dict is
 # returned under "result", which keeps it whole.
 result_script(::JuliaSyntax, expr) = "Dict(\"result\" => $expr)"
-missing_var_error(::JuliaSyntax, err, name) =
-    occursin("UndefVarError", err) && occursin(_root(name), err)
+# A failed getproperty says the property is missing only if hasproperty agrees; otherwise
+# the error came from computing a property that exists, and propagates.
+function lookup_script(::JuliaSyntax, name)
+    root, attrs = Iterators.peel(_path(name))
+    syms = join(("Symbol($(repr(a)))" for a in attrs), ", ")
+    return """
+        let m = @__MODULE__, found = isdefined(m, Symbol($(repr(root))))
+            v = found ? getfield(m, Symbol($(repr(root)))) : nothing
+            for a in Symbol[$syms]
+                found || break
+                try
+                    v = getproperty(v, a)
+                catch
+                    hasproperty(v, a) && rethrow()
+                    found = false
+                end
+            end
+            found ? (task.outputs["result"] = v) : (task.outputs["_appose_missing"] = true)
+            nothing
+        end
+        """
+end
 
 get_var_script(::JuliaSyntax, name) = String(name)
 put_var_script(::JuliaSyntax, name, value_var_name) =
@@ -245,50 +323,48 @@ tasks with `task.export`. Reading and writing are [`get_var`](@ref) and
 [`put_var`](@ref). Each operation is a task, so it takes a round trip to the
 worker, and iterating fetches every value.
 
-`svc[name]` throws a [`TaskException`](@ref) if the worker has no such variable.
-Listing the variables needs a syntax that supports it (Python and Julia do,
-Groovy does not), and a name is only listed if it was exported rather than just
-assigned in a script. There is no `delete!`.
+`svc[name]` throws a `KeyError` if the worker has no such variable. `name` may be a
+dotted path such as `"counter.total"`: `get`, `haskey`, `get!` and `svc[name]` treat it as
+missing only when the variable, or an attribute along the path, does not exist. An error
+raised while computing a value that does exist, such as from a property getter, is
+rethrown as a [`TaskException`](@ref), as are crashes and cancelations. Listing the
+variables needs a syntax that supports it (Python and Julia do, Groovy does not), and a
+name is only listed if it was exported rather than just assigned in a script. There is no
+`delete!`.
 """
-Base.getindex(svc::Service, name::AbstractString) = get_var(svc, name)
+function Base.getindex(svc::Service, name::AbstractString)
+    found, v = _lookup(svc, name)
+    found || throw(KeyError(name))
+    return v
+end
 Base.setindex!(svc::Service, value, name::AbstractString) = (put_var(svc, name, value); svc)
 
-function Base.get(svc::Service, name::AbstractString, default)
-    try
-        return get_var(svc, name)
-    catch e
-        _is_missing_var(svc, e, name) || rethrow()
-        return default
-    end
+# (found, value) for the variable or dotted path `name`; see lookup_script.
+function _lookup(svc::Service, name::AbstractString)
+    syn = _require_syntax(svc)
+    t = wait_for(task(svc, lookup_script(syn, name)))
+    get(t.outputs, "_appose_missing", false) === true && return (false, nothing)
+    return (true, result(t))
 end
 
-# Whether a failure of get_var says only that the worker has no such variable. A crash, a
-# cancelation, a response that cannot be decoded, or an error in evaluating the name is
-# something else, and must not look like a missing key.
-function _is_missing_var(svc::Service, e, name)
-    e isa TaskException || return false
-    t = e.task
-    t isa Task && t.status == FAILED && t.error !== nothing || return false
-    return missing_var_error(_require_syntax(svc), t.error, name)
+function Base.get(svc::Service, name::AbstractString, default)
+    found, v = _lookup(svc, name)
+    return found ? v : default
 end
 function Base.get(f::Base.Callable, svc::Service, name::AbstractString)
-    sentinel = Ref(nothing)
-    v = get(svc, name, sentinel)
-    return v === sentinel ? f() : v
+    found, v = _lookup(svc, name)
+    return found ? v : f()
 end
-Base.haskey(svc::Service, name::AbstractString) =
-    (sentinel = Ref(nothing); get(svc, name, sentinel) !== sentinel)
+Base.haskey(svc::Service, name::AbstractString) = first(_lookup(svc, name))
 function Base.get!(svc::Service, name::AbstractString, default)
-    sentinel = Ref(nothing)
-    v = get(svc, name, sentinel)
-    v === sentinel || return v
+    found, v = _lookup(svc, name)
+    found && return v
     svc[name] = default
     return default
 end
 function Base.get!(f::Base.Callable, svc::Service, name::AbstractString)
-    sentinel = Ref(nothing)
-    v = get(svc, name, sentinel)
-    v === sentinel || return v
+    found, v = _lookup(svc, name)
+    found && return v
     return svc[name] = f()
 end
 
