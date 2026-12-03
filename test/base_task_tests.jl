@@ -91,13 +91,16 @@ end
 
 @static if VERSION >= v"1.11.0-DEV.469"
     @testset "public API" begin
-        for name in (:python, :build, :call, :array, :is_finished, :TaskEvent, :current_worker)
+        for name in (:python, :build, :call, :array, :is_finished, :TaskEvent, :current_worker,
+                     :AbstractService, :Task, :JuliaSyntax, :run_worker, :TimeoutError,
+                     :lookup_script, :result_script)
             @test Base.ispublic(Appose, name)
             @test !Base.isexported(Appose, name)
         end
         @test Base.isexported(Appose, :task) && Base.ispublic(Appose, :task)
         # Internals stay private.
         @test !Base.ispublic(Appose, :set_status!) && !Base.ispublic(Appose, :handle_response!)
+        @test !Base.ispublic(Appose, :encode) && !Base.ispublic(Appose, :WorkerTask)
     end
 end
 

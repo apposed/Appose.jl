@@ -103,7 +103,9 @@ end
 
 
 @testset "Many tasks complete" begin
+    # Without a service, these are driven by hand: queued as if started, then completed.
     tasks = [Appose.Task(nothing, "noop") for _ in 1:50]
+    foreach(t -> Appose.set_status!(t, Appose.QUEUED), tasks)
     @async begin
         for t in shuffle(tasks)
             Appose.set_status!(t, Appose.COMPLETE)
@@ -132,7 +134,14 @@ end
     @test t.uuid != ""
     @test isempty(t.inputs)
     @test isempty(t.outputs)
+    # Nothing can start a task without a service, so waiting on it throws instead of hanging.
+    @test_throws ErrorException Appose.wait_for(t)
+    @test_throws ErrorException wait(t)
+    @test_throws ErrorException fetch(t)
+    @test t.status == Appose.INITIAL
 
+    # Driven by hand, as if started, it can be waited on.
+    Appose.set_status!(t, Appose.QUEUED)
     @async begin
         sleep(0.1)
         Appose.set_status!(t, Appose.COMPLETE)
@@ -143,6 +152,7 @@ end
 
     # Task with failure
     t = Appose.Task(nothing, "#This task fails")
+    Appose.set_status!(t, Appose.QUEUED)
     @async begin
         sleep(0.05)
         t.error = "Task forced to fail."

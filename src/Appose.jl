@@ -37,7 +37,12 @@ export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED
                add_build_listener!, conda!, pypi!, name!, base!, channels!, flags!,
                content!, file!, url!, lock_content!, lock_file!, lock_url!, scheme!,
                bin_paths!, append_system_path!, subscribe_progress!, subscribe_output!,
-               subscribe_error!, bytes, array, dispose!
+               subscribe_error!, bytes, array, dispose!,
+               AbstractService, Task, JuliaSyntax, ProxyMember, TimeoutError, run_worker,
+               RequestType, is_terminal, APPOSE_VERSION, exit_timeout,
+               syntax_name, get_var_script, lookup_script, result_script, put_var_script,
+               list_vars_script, call_script, get_attribute_script, get_attributes_script,
+               library_suffix, import_library_script
         """))
 end
 

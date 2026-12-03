@@ -818,7 +818,9 @@ or crashes.
 """
 function wait_for(t::Task)::Task
     lock(t.cv) do
-        if t.status == INITIAL && t.service !== nothing
+        if t.status == INITIAL
+            # Nothing else could ever start a task without a service, so do not wait for it.
+            t.service === nothing && error("Task has no service")
             start!(t)
         end
         while !is_finished(t.status)

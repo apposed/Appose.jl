@@ -129,6 +129,9 @@ function lookup_script(::PythonSyntax, name, fetch::Bool)
 end
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+# list() snapshots the exports in one C-level copy (atomic under the GIL, and done under the
+# dict's lock in free-threaded builds), so a task exporting concurrently cannot change the
+# mapping while the comprehension filters it.
 list_vars_script(::PythonSyntax) =
     "[k for k in list(getattr(task._worker, 'exports', None) or task._worker._exports) " *
     "if not k.startswith('_appose_')]"
