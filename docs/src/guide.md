@@ -513,15 +513,14 @@ The caller can be in any language. This Python caller runs the kernel script
 `kernel.jl` on a Julia worker:
 
 ```python
-import shutil
 import numpy as np
 import appose
-from appose.service import Service, TaskStatus
+from appose.service import TaskStatus
 
 # A Julia worker is any process that speaks the Appose protocol, so this runs
 # Julia with a project that has Appose.jl and the packages the kernel loads.
-service = Service(".", [shutil.which("julia"), "--threads=auto,1", "--project=examples",
-                        "-e", "using Appose; Appose.run_worker()"])
+service = appose.system(".").service(["julia"], "--threads=auto,1", "--project=examples",
+                                     "-e", "using Appose; Appose.run_worker()")
 
 # NumPy arrays that live in shared memory.
 with appose.NDArray("float32", [1_000_003]) as x, appose.NDArray("float32", [1_000_003]) as y:

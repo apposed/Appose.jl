@@ -157,6 +157,8 @@ script_syntax
 syntax!
 Appose.syntax_name
 Appose.get_var_script
+Appose.missing_var_error
+Appose.result_script
 Appose.put_var_script
 Appose.list_vars_script
 Appose.call_script

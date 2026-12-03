@@ -6,12 +6,11 @@ The kernel is one of: simd, kernelabstractions, metal, cuda. Needs the `appose`
 and `numpy` packages, and `julia` on the PATH with this folder's project
 instantiated (julia --project=examples -e 'using Pkg; Pkg.instantiate()').
 """
-import shutil
 import sys
 from pathlib import Path
 
 import appose
-from appose.service import Service, TaskStatus
+from appose.service import TaskStatus
 import numpy as np
 
 here = Path(__file__).parent
@@ -19,13 +18,11 @@ kernel = sys.argv[1] if len(sys.argv) > 1 else "simd"
 script = (here / "kernels" / f"{kernel}.jl").read_text()
 n, a = 1_000_003, 2.0               # n is not a multiple of the vector width, on purpose
 
-# A Julia worker is a process that speaks the Appose protocol. `appose.Service` runs
-# any such command, so this starts Julia with this folder's project, which has the
-# GPU packages and Appose.jl.
-julia = shutil.which("julia")
-service = Service(
-    here,
-    [julia, "--threads=auto,1", f"--project={here}", "-e", "using Appose; Appose.run_worker()"],
+# A Julia worker is a process that speaks the Appose protocol. `service` runs any such
+# command, here Julia with this folder's project, which has the GPU packages and
+# Appose.jl.
+service = appose.system(here).service(
+    ["julia"], "--threads=auto,1", f"--project={here}", "-e", "using Appose; Appose.run_worker()"
 )
 
 try:

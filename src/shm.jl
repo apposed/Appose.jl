@@ -318,6 +318,9 @@ JSON cannot represent natively (a function, a module, an arbitrary struct) is
 passed to `exporter`, if there is one, which returns a reference to it.
 """
 encode(x, exporter=nothing) = (exporter === nothing || _json_native(x)) ? x : exporter(x)
+# A service is an AbstractDict of the worker's variables, but passed to the other side it is
+# a connection: export it as a reference, rather than copying the worker's variables.
+encode(x::AbstractService, exporter=nothing) = exporter === nothing ? x : exporter(x)
 encode(x::AbstractDict, exporter=nothing) =
     Dict{String, Any}(string(k) => encode(v, exporter) for (k, v) in x)
 encode(x::Union{AbstractVector, Tuple}, exporter=nothing) = Any[encode(v, exporter) for v in x]

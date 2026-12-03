@@ -87,7 +87,11 @@ abstract type AbstractService <: AbstractDict{String, Any} end
 # A service is a connection, not a collection: compare and hash it by identity,
 # rather than by iterating over (and fetching) the worker's variables.
 Base.:(==)(a::AbstractService, b::AbstractService) = a === b
+Base.:(==)(a::AbstractService, b::AbstractDict) = a === b
+Base.:(==)(a::AbstractDict, b::AbstractService) = a === b
 Base.isequal(a::AbstractService, b::AbstractService) = a === b
+Base.isequal(a::AbstractService, b::AbstractDict) = a === b
+Base.isequal(a::AbstractDict, b::AbstractService) = a === b
 Base.hash(svc::AbstractService, h::UInt) = Base.hash_uint(3h - objectid(svc))
 
 """

@@ -147,3 +147,60 @@ end
     end
     @test !isopen(kept)
 end
+
+@testset "Review regressions" begin
+    svc = julia_worker()
+
+    @testset "dictionary values survive a lookup" begin
+        svc["config"] = Dict("x" => 1, "nested" => Dict("y" => [1, 2]))
+        @test svc["config"] == Dict("x" => 1, "nested" => Dict("y" => [1, 2]))
+        svc["tricky"] = Dict("result" => 5)       # a dict with a "result" entry stays whole
+        @test svc["tricky"] == Dict("result" => 5)
+        @test get(svc, "tricky", nothing) == Dict("result" => 5)
+        @test haskey(svc, "tricky")
+        @test Dict(svc)["config"] == Dict("x" => 1, "nested" => Dict("y" => [1, 2]))
+        fetch(task(svc, "task.export(table=Dict(\"a\" => 1))"))
+        @test fetch(task(svc, "table[\"a\"]")) == 1
+        @test call(svc, "identity", Dict("k" => 2)) == Dict("k" => 2)
+    end
+
+    @testset "only a missing variable counts as missing" begin
+        @test get(svc, "no_such_variable", :dflt) === :dflt
+        @test !haskey(svc, "no_such_variable")
+        # Another failure is not "missing": it propagates from get, haskey and get!.
+        @test_throws TaskException get(svc, "error(\"boom\")", :dflt)
+        @test_throws TaskException haskey(svc, "error(\"boom\")")
+        @test_throws TaskException get!(svc, "error(\"boom\")", 0)
+        # Crashed and canceled lookups are not missing variables either.
+        syn = svc.syntax
+        for status in (Appose.CRASHED, Appose.CANCELED, Appose.COMPLETE)
+            t = Appose.Task(nothing, "x"); t.status = status; t.error = "UndefVarError: `v` not defined"
+            @test !Appose._is_missing_var(svc, TaskException("e", t), "v")
+        end
+        t = Appose.Task(nothing, "x"); t.status = Appose.FAILED; t.error = "UndefVarError: `v` not defined"
+        @test Appose._is_missing_var(svc, TaskException("e", t), "v")
+        @test !Appose._is_missing_var(svc, TaskException("e", t), "w")
+        @test !Appose._is_missing_var(svc, ErrorException("e"), "v")
+    end
+
+    @testset "a service is passed as a reference, and compares by identity" begin
+        @test Appose.encode(svc) === svc
+        @test Appose.encode(svc, x -> :reference) === :reference
+        @test Appose.encode(Dict("s" => svc), x -> :reference) == Dict("s" => :reference)
+        other = julia_worker()
+        @test !(svc == other) && !isequal(svc, other)
+        d = Dict(svc)
+        @test !(svc == d) && !(d == svc) && !isequal(svc, d) && !isequal(d, svc)
+        @test hash(svc) != hash(d)
+    end
+
+    @testset "@appose keeps the quotes of literals" begin
+        @test Appose._appose_script(Meta.parse("begin; \"done\"; end"))[1] == "\"done\""
+        @test Appose._appose_script(Meta.parse("'a'"))[1] == "'a'"
+        @test Appose._appose_script(Meta.parse("begin; x = 1; \"s\"; end"))[1] == "x = 1\n\"s\""
+        @test fetch(@appose svc begin; "done"; end) == "done"
+        @test fetch(@appose svc begin; x = 2; "v=" * string(x); end) == "v=2"
+    end
+
+    close(svc; timeout=30)
+end

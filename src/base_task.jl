@@ -52,6 +52,11 @@ function _extract_inputs!(inputs::Vector{Pair{String, Any}}, ex)
     return ex
 end
 
+# A node of a parsed expression as source text. A bare string or character is a literal in
+# the source, so it needs its quotes, which `string` would drop; a symbol is a variable.
+_source(a::Union{AbstractString, AbstractChar}) = repr(a)
+_source(a) = string(a)
+
 # The script and inputs (name => expression) a macro argument stands for.
 function _appose_script(ex)
     inputs = Pair{String, Any}[]
@@ -75,9 +80,9 @@ function _appose_script(ex)
     code = _extract_inputs!(inputs, ex)
     code isa Expr && Base.remove_linenums!(code)
     if code isa Expr && code.head === :block
-        script = join((string(a) for a in code.args), "\n")
+        script = join((_source(a) for a in code.args), "\n")
     else
-        script = string(code)
+        script = _source(code)
     end
     return script, inputs
 end

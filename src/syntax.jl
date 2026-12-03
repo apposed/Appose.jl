@@ -25,6 +25,23 @@ if the syntax cannot list them.
 """
 function list_vars_script end
 
+"""
+    result_script(syntax, expression)
+
+A script that evaluates `expression` and returns its value as the task's `result`, however
+the worker treats values of that kind. Most workers return the value as it is, which is the
+default; a Julia worker would take a `Dict` as the task's outputs, so it wraps the value.
+Applied to the scripts of [`get_var_script`](@ref), [`call_script`](@ref) and
+[`get_attribute_script`](@ref) where their results are read.
+"""
+result_script(::ScriptSyntax, expr) = expr
+
+"""
+Whether the error text of a failed [`get_var_script`](@ref) task says that the
+variable `name` does not exist, as opposed to any other failure.
+"""
+function missing_var_error end
+
 "A script expression retrieving the value of an exported variable."
 function get_var_script end
 
@@ -54,6 +71,9 @@ rather than a single module.
 """
 function import_library_script end
 
+# The first name in a dotted path such as "counter.total".
+_root(name) = String(first(split(name, '.')))
+
 "Script syntax for Python workers. Used by [`python`](@ref) services."
 struct PythonSyntax <: ScriptSyntax end
 
@@ -62,6 +82,9 @@ struct GroovySyntax <: ScriptSyntax end
 
 syntax_name(::PythonSyntax) = "python"
 get_var_script(::PythonSyntax, name) = String(name)
+missing_var_error(::PythonSyntax, err, name) =
+    occursin("NameError", err) && occursin("'$(_root(name))'", err) ||
+    (occursin('.', name) && occursin("AttributeError", err))
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
 list_vars_script(::PythonSyntax) =
@@ -73,6 +96,8 @@ get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
 
 syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
+missing_var_error(::GroovySyntax, err, name) =
+    occursin("MissingPropertyException", err) && occursin(_root(name), err)
 put_var_script(::GroovySyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export([$name: $name])"
 list_vars_script(::GroovySyntax) =
@@ -121,6 +146,12 @@ end
 struct JuliaSyntax <: ScriptSyntax end
 
 syntax_name(::JuliaSyntax) = "julia"
+# A Julia worker takes a final Dict as the task's outputs, so a value that is a Dict is
+# returned under "result", which keeps it whole.
+result_script(::JuliaSyntax, expr) = "Dict(\"result\" => $expr)"
+missing_var_error(::JuliaSyntax, err, name) =
+    occursin("UndefVarError", err) && occursin(_root(name), err)
+
 get_var_script(::JuliaSyntax, name) = String(name)
 put_var_script(::JuliaSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
@@ -183,7 +214,7 @@ must have been exported with `task.export`, or set with [`put_var`](@ref).
 """
 function get_var(svc::Service, name::AbstractString)
     syn = _require_syntax(svc)
-    return result(wait_for(task(svc, get_var_script(syn, name))))
+    return result(wait_for(task(svc, result_script(syn, get_var_script(syn, name)))))
 end
 
 """
@@ -226,9 +257,19 @@ function Base.get(svc::Service, name::AbstractString, default)
     try
         return get_var(svc, name)
     catch e
-        e isa TaskException || rethrow()
+        _is_missing_var(svc, e, name) || rethrow()
         return default
     end
+end
+
+# Whether a failure of get_var says only that the worker has no such variable. A crash, a
+# cancelation, a response that cannot be decoded, or an error in evaluating the name is
+# something else, and must not look like a missing key.
+function _is_missing_var(svc::Service, e, name)
+    e isa TaskException || return false
+    t = e.task
+    t isa Task && t.status == FAILED && t.error !== nothing || return false
+    return missing_var_error(_require_syntax(svc), t.error, name)
 end
 function Base.get(f::Base.Callable, svc::Service, name::AbstractString)
     sentinel = Ref(nothing)
@@ -280,7 +321,7 @@ function call(svc::Service, fn::AbstractString, args...)
         inputs[name] = arg
         push!(names, name)
     end
-    return result(wait_for(task(svc, call_script(syn, fn, names); inputs)))
+    return result(wait_for(task(svc, result_script(syn, call_script(syn, fn, names)); inputs)))
 end
 
 ## Libraries
