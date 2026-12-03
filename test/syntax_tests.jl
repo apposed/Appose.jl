@@ -30,6 +30,12 @@ Appose.syntax_name(::OtherSyntax) = "other"
     @test occursin("['b', 'c']", Appose.lookup_script(gr, "a.b.c"))
     @test occursin("Symbol(\"a\")", Appose.lookup_script(Appose.JuliaSyntax(), "a"))
     @test_throws ArgumentError Appose.lookup_script(OtherSyntax(), "a")
+    @test_throws ArgumentError Appose.lookup_script(OtherSyntax(), "a", false)
+    # With fetch=false the found value is not sent back.
+    @test occursin("task.outputs['result'] = True", Appose.lookup_script(py, "a", false))
+    @test occursin("task.outputs['result'] = _appose_v", Appose.lookup_script(py, "a"))
+    @test occursin("task.outputs['result'] = true", Appose.lookup_script(gr, "a", false))
+    @test occursin("task.outputs[\"result\"] = true", Appose.lookup_script(Appose.JuliaSyntax(), "a", false))
 end
 
 @testset "Service variables, calls, proxies" begin
@@ -88,6 +94,7 @@ end
         task.export(gauge=Gauge())
         """))
     @test svc["gauge.level"] == 3
+    @test haskey(svc, "gauge")   # without sending the object itself back
     @test haskey(svc, "gauge.level") && get(svc, "gauge.dynamic", nothing) == "made"
     @test !haskey(svc, "gauge.nothere") && get(svc, "gauge.nothere", :dflt) === :dflt
     @test get(svc, "gauge.level.nothere", :dflt) === :dflt   # missing further along the path

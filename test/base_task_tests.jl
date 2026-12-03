@@ -182,6 +182,7 @@ end
             task.export(gauge=Gauge(3))
             """))
         @test svc["gauge.level"] == 3
+        @test haskey(svc, "gauge") && haskey(svc, "gauge.level")
         @test get(svc, "gauge.nothere", :dflt) === :dflt
         @test !haskey(svc, "gauge.nothere")
         @test get(svc, "gauge.level.nothere", :dflt) === :dflt

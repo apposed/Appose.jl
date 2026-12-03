@@ -37,17 +37,19 @@ Applied to the scripts of [`get_var_script`](@ref), [`call_script`](@ref) and
 result_script(::ScriptSyntax, expr) = expr
 
 """
-    lookup_script(syntax, name)
+    lookup_script(syntax, name, fetch=true)
 
 A script that looks up the exported variable or dotted path `name` (such as
 `"counter.total"`) in the worker, and reports what it found through the task's outputs:
-the value as `result`, or `_appose_missing => true` if the variable, or an attribute
-along the path, does not exist. Any other error, such as one raised by a property getter
-that does exist, fails the task. The names are passed as string literals, not code.
-Used by `get`, `haskey`, `get!` and `getindex` on a service; a syntax without it throws
-`ArgumentError` from them.
+the value as `result` (or `true` if `fetch` is false, so that the value is not sent back),
+or `_appose_missing => true` if the variable, or an attribute along the path, does not
+exist. Any other error, such as one raised by a property getter that does exist, fails the
+task. The names are passed as string literals, not code. Used by `get`, `haskey`, `get!`
+and `getindex` on a service; a syntax defines the three-argument method, and without it
+they throw `ArgumentError`.
 """
-lookup_script(syn::ScriptSyntax, name) =
+lookup_script(syn::ScriptSyntax, name) = lookup_script(syn, name, true)
+lookup_script(syn::ScriptSyntax, name, fetch::Bool) =
     throw(ArgumentError("Looking up variables is not supported for $(syntax_name(syn)) workers"))
 
 # The components of a dotted path such as "counter.total".
@@ -98,7 +100,7 @@ result_script(::PythonSyntax, expr) = "{'result': $expr}"
 # fills in name and obj from the outer lookup when a getter raises a bare AttributeError, so
 # the dir() check is what tells a failing property from a missing one. Anything else, such
 # as an error inside a property getter, propagates.
-function lookup_script(::PythonSyntax, name)
+function lookup_script(::PythonSyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     return """
         _appose_g = globals()
@@ -120,7 +122,7 @@ function lookup_script(::PythonSyntax, name)
                     raise
                 _appose_found = False
         if _appose_found:
-            task.outputs['result'] = _appose_v
+            task.outputs['result'] = $(fetch ? "_appose_v" : "True")
         else:
             task.outputs['_appose_missing'] = True
         """
@@ -137,7 +139,7 @@ get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
 syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
 # Untested: written against Groovy's Binding and MissingPropertyException APIs.
-function lookup_script(::GroovySyntax, name)
+function lookup_script(::GroovySyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     return """
         def _apposeFound = binding.hasVariable($(_quote(root)))
@@ -151,7 +153,7 @@ function lookup_script(::GroovySyntax, name)
                 _apposeFound = false
             }
         }
-        if (_apposeFound) task.outputs['result'] = _apposeV
+        if (_apposeFound) task.outputs['result'] = $(fetch ? "_apposeV" : "true")
         else task.outputs['_appose_missing'] = true
         null
         """
@@ -209,7 +211,7 @@ syntax_name(::JuliaSyntax) = "julia"
 result_script(::JuliaSyntax, expr) = "Dict(\"result\" => $expr)"
 # A failed getproperty says the property is missing only if hasproperty agrees; otherwise
 # the error came from computing a property that exists, and propagates.
-function lookup_script(::JuliaSyntax, name)
+function lookup_script(::JuliaSyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     syms = join(("Symbol($(repr(a)))" for a in attrs), ", ")
     return """
@@ -224,7 +226,7 @@ function lookup_script(::JuliaSyntax, name)
                     found = false
                 end
             end
-            found ? (task.outputs["result"] = v) : (task.outputs["_appose_missing"] = true)
+            found ? (task.outputs["result"] = $(fetch ? "v" : "true")) : (task.outputs["_appose_missing"] = true)
             nothing
         end
         """
@@ -339,10 +341,11 @@ function Base.getindex(svc::Service, name::AbstractString)
 end
 Base.setindex!(svc::Service, value, name::AbstractString) = (put_var(svc, name, value); svc)
 
-# (found, value) for the variable or dotted path `name`; see lookup_script.
-function _lookup(svc::Service, name::AbstractString)
+# (found, value) for the variable or dotted path `name`; see lookup_script. With
+# fetch=false the value is not sent back, and is `true` when found.
+function _lookup(svc::Service, name::AbstractString; fetch::Bool=true)
     syn = _require_syntax(svc)
-    t = wait_for(task(svc, lookup_script(syn, name)))
+    t = wait_for(task(svc, lookup_script(syn, name, fetch)))
     get(t.outputs, "_appose_missing", false) === true && return (false, nothing)
     return (true, result(t))
 end
@@ -355,7 +358,9 @@ function Base.get(f::Base.Callable, svc::Service, name::AbstractString)
     found, v = _lookup(svc, name)
     return found ? v : f()
 end
-Base.haskey(svc::Service, name::AbstractString) = first(_lookup(svc, name))
+# Does not send the value back, though a property at the end of a dotted path is still
+# computed, so that a failing getter propagates as it does from get.
+Base.haskey(svc::Service, name::AbstractString) = first(_lookup(svc, name; fetch=false))
 function Base.get!(svc::Service, name::AbstractString, default)
     found, v = _lookup(svc, name)
     found && return v
