@@ -125,6 +125,9 @@ end
 Base.show(io::IO, svc::Service) =
     print(io, "Appose.Service(id=", svc.service_id, ", ",
           svc.process === nothing ? "not started" : (is_alive(svc) ? "running" : "exited"), ")")
+# Without this, the REPL would display a service as a dictionary: listing and fetching every
+# variable, and starting the worker to do so.
+Base.show(io::IO, ::MIME"text/plain", svc::AbstractService) = show(io, svc)
 
 ## Debugging
 

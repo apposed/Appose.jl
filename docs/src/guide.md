@@ -243,6 +243,19 @@ fetch(python"sum($(xs .* 2))"svc)          # 12: the worker receives [2, 4, 6]
 fetch(python"'price: $$5'"svc)             # "price: $5"
 ```
 
+`$` is replaced by the name of a variable that holds the value, so it belongs
+where the script's language expects an expression. Inside a quoted string of
+the script it is not interpolated as it would be in a Julia string: the
+script's string would contain the variable's name, not the value. Build the
+string in the script's own way instead:
+
+```julia
+python"'n is $n'"svc                       # wrong: the string is "n is _appose_in1"
+fetch(python"f'n is {$n}'"svc)             # "n is 3": an f-string evaluates the variable
+fetch(python"'n is ' + str($n)"svc)        # "n is 3"
+fetch(julia"string(\"n is \", $n)"svc)     # "n is 3"
+```
+
 The script is in the worker's own language, and the macro name must agree: a
 `python"..."` script given to a worker running Groovy throws an
 `ArgumentError` instead of being sent. The macros do not parse the script, so
@@ -475,7 +488,9 @@ Keep in mind how this differs from a `Dict` in your own process:
   collecting the whole dictionary.
 - Only *exported* variables are listed: those set with `svc[name] = value` or
   `put_var`, or exported by a script with `task.export`. A name that a script
-  merely assigns is not listed, though `svc[name]` can still read it.
+  merely assigns lasts only for that task: it is not listed, and `svc[name]`,
+  `haskey` and `get` do not see it. The same goes for the worker language's
+  builtins: `haskey(svc, "len")` is false on a Python worker.
 - Listing needs a script syntax that can do it. Python and Julia workers can;
   a Groovy worker cannot, so `keys(svc)` throws an `ArgumentError` there, though
   indexing, `haskey` and `get` still work.

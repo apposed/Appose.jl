@@ -40,7 +40,8 @@ result_script(::ScriptSyntax, expr) = expr
     lookup_script(syntax, name, fetch=true)
 
 A script that looks up the exported variable or dotted path `name` (such as
-`"counter.total"`) in the worker, and reports what it found through the task's outputs:
+`"counter.total"`) in the worker's exports (the names [`list_vars_script`](@ref) lists,
+not builtins or other names a script could see), and reports what it found through the task's outputs:
 the value as `result` (or `true` if `fetch` is false, so that the value is not sent back),
 or `_appose_missing => true` if the variable, or an attribute along the path, does not
 exist. Any other error, such as one raised by a property getter that does exist, fails the
@@ -103,12 +104,10 @@ result_script(::PythonSyntax, expr) = "{'result': $expr}"
 function lookup_script(::PythonSyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     return """
-        _appose_g = globals()
-        _appose_b = _appose_g.get('__builtins__', {})
-        _appose_b = _appose_b if isinstance(_appose_b, dict) else vars(_appose_b)
-        _appose_found = $(_quote(root)) in _appose_g or $(_quote(root)) in _appose_b
+        _appose_x = $_PY_EXPORTS
+        _appose_found = $(_quote(root)) in _appose_x
         if _appose_found:
-            _appose_v = _appose_g[$(_quote(root))] if $(_quote(root)) in _appose_g else _appose_b[$(_quote(root))]
+            _appose_v = _appose_x[$(_quote(root))]
         for _appose_a in [$(join(_quote.(attrs), ", "))]:
             if not _appose_found:
                 break
@@ -129,19 +128,24 @@ function lookup_script(::PythonSyntax, name, fetch::Bool)
 end
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+# The worker's exports: `exports` in appose-python up to 0.12, `_exports` after. Chosen by
+# hasattr, since an empty dict is falsy.
+const _PY_EXPORTS = "(task._worker.exports if hasattr(task._worker, 'exports') else task._worker._exports)"
+
 # list() snapshots the exports in one C-level copy (atomic under the GIL, and done under the
 # dict's lock in free-threaded builds), so a task exporting concurrently cannot change the
 # mapping while the comprehension filters it.
 list_vars_script(::PythonSyntax) =
-    "[k for k in list(getattr(task._worker, 'exports', None) or task._worker._exports) " *
-    "if not k.startswith('_appose_')]"
+    "[k for k in list($_PY_EXPORTS) if not k.startswith('_appose_')]"
 call_script(::PythonSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::PythonSyntax, obj, attr) = "$obj.$attr"
 get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
 
 syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
-# Untested: written against Groovy's Binding and MissingPropertyException APIs.
+# Untested: written against Groovy's Binding and MissingPropertyException APIs. The binding
+# also holds the task's inputs and `task` itself, so unlike the Python and Julia lookups this
+# one is not limited to exported variables.
 function lookup_script(::GroovySyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     return """
@@ -218,8 +222,10 @@ function lookup_script(::JuliaSyntax, name, fetch::Bool)
     root, attrs = Iterators.peel(_path(name))
     syms = join(("Symbol($(repr(a)))" for a in attrs), ", ")
     return """
-        let m = @__MODULE__, found = isdefined(m, Symbol($(repr(root))))
-            v = found ? getfield(m, Symbol($(repr(root)))) : nothing
+        let w = task.worker
+            found, v = lock(w.lock) do
+                haskey(w.exports, $(repr(root))) ? (true, w.exports[$(repr(root))]) : (false, nothing)
+            end
             for a in Symbol[$syms]
                 found || break
                 try

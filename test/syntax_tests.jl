@@ -28,7 +28,7 @@ Appose.syntax_name(::OtherSyntax) = "other"
     end
     @test occursin("binding.hasVariable('a')", Appose.lookup_script(gr, "a.b"))
     @test occursin("['b', 'c']", Appose.lookup_script(gr, "a.b.c"))
-    @test occursin("Symbol(\"a\")", Appose.lookup_script(Appose.JuliaSyntax(), "a"))
+    @test occursin("haskey(w.exports, \"a\")", Appose.lookup_script(Appose.JuliaSyntax(), "a"))
     @test_throws ArgumentError Appose.lookup_script(OtherSyntax(), "a")
     @test_throws ArgumentError Appose.lookup_script(OtherSyntax(), "a", false)
     # With fetch=false the found value is not sent back.
@@ -50,6 +50,22 @@ end
     @test_throws ArgumentError syntax!(bare, "cobol")
 
     svc = start_python_service() # configured with the python syntax
+
+    # A worker with nothing exported yet is an empty dictionary.
+    @test isempty(svc) && length(svc) == 0 && collect(keys(svc)) == String[]
+    # Only exported variables are keys: not builtins, nor the task's own names.
+    @test !haskey(svc, "len") && !haskey(svc, "task")
+    @test get(svc, "max", :dflt) === :dflt
+    @test_throws KeyError svc["len"]
+    @test get!(svc, "sorted", 5) == 5 && svc["sorted"] == 5
+    wait_for(task(svc, "task._worker.exports.pop('sorted') if hasattr(task._worker, 'exports') else task._worker._exports.pop('sorted')"))
+    wait_for(task(svc, "merely_assigned = 1"))
+    @test !haskey(svc, "merely_assigned")
+    # \$ in a quoted string of the script leaves the placeholder; an f-string evaluates it.
+    let n = 3
+        @test fetch(python"f'n is {$n}'"svc) == "n is 3"
+        @test fetch(python"'n is ' + str($n)"svc) == "n is 3"
+    end
 
     put_var(svc, "answer", 42)
     @test get_var(svc, "answer") == 42

@@ -266,7 +266,9 @@ calling code, as in `python"x + 1"svc`. Without a suffix, it is the current
 worker set by [`with_worker`](@ref), so no global state is involved.
 
 `\$name` and `\$(expression)` pass the value of Julia code from the caller to the
-worker as a task input; use `\$\$` for a literal `\$`:
+worker as a task input; use `\$\$` for a literal `\$`. The `\$` is replaced by the name
+of a variable holding the value, so use it where the script expects an expression: inside
+a quoted string of the script it leaves that name, not the value.
 
 ```julia
 svc = Appose.python(env)

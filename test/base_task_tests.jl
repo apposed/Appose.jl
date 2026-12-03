@@ -158,7 +158,28 @@ end
 end
 
 @testset "Review regressions" begin
+    @testset "displaying a service does not contact the worker" begin
+        bare = Service(pwd(), ["julia"])                 # no syntax: listing would throw
+        @test sprint(show, MIME"text/plain"(), bare) == sprint(show, bare)
+        fresh = julia_worker()
+        @test occursin("not started", sprint(show, MIME"text/plain"(), fresh))
+        @test !isopen(fresh)                             # and displaying did not start it
+        @test occursin("not started", repr(fresh))
+    end
+
     svc = julia_worker()
+
+    @testset "only exported variables are keys" begin
+        @test isempty(svc) && collect(keys(svc)) == String[]
+        @test !haskey(svc, "sum") && !haskey(svc, "task") && !haskey(svc, "ApposeArray")
+        @test get(svc, "sum", :dflt) === :dflt
+        @test_throws KeyError svc["task"]
+        @test get!(svc, "count", 0) == 0 && svc["count"] == 0   # not Base.count
+        fetch(task(svc, "merely_assigned = 1"))
+        @test !haskey(svc, "merely_assigned")
+        n = 3
+        @test fetch(julia"string(\"n is \", $n)"svc) == "n is 3"
+    end
 
     @testset "dictionary values survive a lookup" begin
         svc["config"] = Dict("x" => 1, "nested" => Dict("y" => [1, 2]))
