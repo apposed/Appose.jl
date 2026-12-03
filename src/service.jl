@@ -584,9 +584,13 @@ function _get_attribute(obj, name::AbstractString)
     obj isa AbstractDict && haskey(obj, name) && return obj[name]
     return getproperty(obj, Symbol(name))
 end
+# A service is an AbstractDict over its worker's variables, but a reference to one exposes
+# its own properties, without contacting that worker.
+_get_attribute(obj::AbstractService, name::AbstractString) = getproperty(obj, Symbol(name))
 
 _attribute_names(obj::AbstractDict) = String[string(k) for k in keys(obj)]
 _attribute_names(obj) = String[string(n) for n in propertynames(obj)]
+_attribute_names(obj::AbstractService) = String[string(n) for n in propertynames(obj)]
 
 # Perform an operation the worker requested on an exported object, and send
 # the outcome back to the worker as a REPLY.

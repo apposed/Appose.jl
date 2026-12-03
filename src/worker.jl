@@ -173,7 +173,9 @@ function _run(t::WorkerTask)
         end
         _respond(t, "LAUNCH")
         result = Base.invokelatest(_eval_script, m, t.script)
-        if result isa AbstractDict
+        # A service is an AbstractDict, but is returned as an object reference, not
+        # spread into outputs.
+        if result isa AbstractDict && !(result isa AbstractService)
             for (k, v) in result
                 t.outputs[string(k)] = v
             end

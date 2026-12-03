@@ -53,6 +53,12 @@ end
           ("a + _appose_in1 * _appose_in2 + \$z", ["_appose_in1" => :x, "_appose_in2" => :(y + 1)])
     @test_throws ArgumentError Appose._interpolate("trailing \$")
     @test_throws ArgumentError Appose._interpolate("bad \$ 1")
+    # Names follow Julia's identifier rules, including Unicode, and stop before != and !==.
+    @test Appose._interpolate("\$α + \$xα + \$x₁") ==
+          ("_appose_in1 + _appose_in2 + _appose_in3", ["_appose_in1" => :α, "_appose_in2" => :xα, "_appose_in3" => :x₁])
+    @test Appose._interpolate("\$x!=0") == ("_appose_in1!=0", ["_appose_in1" => :x])
+    @test Appose._interpolate("\$x!==y") == ("_appose_in1!==y", ["_appose_in1" => :x])
+    @test Appose._interpolate("\$f!(1) \$g!") == ("_appose_in1(1) _appose_in2", ["_appose_in1" => :f!, "_appose_in2" => :g!])
     @test_throws ArgumentError current_worker()
 
     svc = julia_worker()
@@ -205,6 +211,26 @@ end
         d = Dict(svc)
         @test !(svc == d) && !(d == svc) && !isequal(svc, d) && !isequal(d, svc)
         @test hash(svc) != hash(d)
+    end
+
+    @testset "string macros pass Unicode names and unspaced comparisons" begin
+        α = 3
+        x = 1
+        @test fetch(julia"$α + 1"svc) == 4
+        @test fetch(julia"$x!=0"svc) === true
+        @test fetch(julia"$x!==1"svc) === false
+    end
+
+    @testset "a service returned by a task, or exported, is a reference" begin
+        # A task returning a service sends a reference back, not the service's variables.
+        t = wait_for(task(svc, "using Appose\nAppose.Service(pwd(), [\"julia\"])"))
+        @test collect(keys(t.outputs)) == ["result"]
+        @test result(t) isa Appose.WorkerProxy
+        # A worker reading an exported service's properties gets its fields, not its variables.
+        bare = Service(pwd(), ["julia"])
+        @test Appose._get_attribute(bare, "cwd") == bare.cwd
+        @test "cwd" in Appose._attribute_names(bare)
+        @test_throws Exception Appose._get_attribute(bare, "no_such_field")
     end
 
     @testset "@appose keeps the quotes of literals" begin

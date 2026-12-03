@@ -179,6 +179,23 @@ end
 
 ## String macros for foreign code
 
+# The index of the last character of the Julia identifier starting at `j`, or nothing if
+# none starts there. Follows Julia's identifier rules, so Unicode names such as `α` work;
+# as in Julia's own parser, a `!` followed by `=` is not part of the name, so `\$x!=0`
+# compares `x` with 0.
+function _identifier_end(str::AbstractString, j)
+    Base.is_id_start_char(str[j]) || return nothing
+    k = j
+    while true
+        n = nextind(str, k)
+        n > lastindex(str) && return k
+        c = str[n]
+        Base.is_id_char(c) || return k
+        c == '!' && nextind(str, n) <= lastindex(str) && str[nextind(str, n)] == '=' && return k
+        k = n
+    end
+end
+
 # Split a string macro's raw text into a script and its inputs. `\$name` and
 # `\$(expr)` become inputs, so the values are passed, not pasted into the code;
 # `\$\$` is a literal `\$`.
@@ -205,13 +222,13 @@ function _interpolate(str::AbstractString)
             print(script, name)
             i = next
         else
-            m = match(r"\G[A-Za-z_][A-Za-z0-9_!]*", str, j)
-            m === nothing && throw(ArgumentError(
+            k = _identifier_end(str, j)
+            k === nothing && throw(ArgumentError(
                 "Expected a name or (expression) after \$ at position $i; write \$\$ for a literal \$"))
             name = _INPUT_PREFIX * string(length(inputs) + 1)
-            push!(inputs, name => Symbol(m.match))
+            push!(inputs, name => Symbol(str[j:k]))
             print(script, name)
-            i = j + ncodeunits(m.match)
+            i = nextind(str, k)
         end
     end
     return String(take!(script)), inputs
