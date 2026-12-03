@@ -51,14 +51,14 @@ function (m::ProxyMember)(args...)
         inputs[name] = arg
         push!(names, name)
     end
-    script = call_script(syn, get_attribute_script(syn, p.var, m.name), names)
+    script = result_script(syn, call_script(syn, get_attribute_script(syn, p.var, m.name), names))
     return result(wait_for(task(svc, script; inputs, queue=p.queue)))
 end
 
 function Base.fetch(m::ProxyMember)
     p = m.proxy
     syn = _require_syntax(p.service)
-    script = get_attribute_script(syn, p.var, m.name)
+    script = result_script(syn, get_attribute_script(syn, p.var, m.name))
     return result(wait_for(task(p.service, script; queue=p.queue)))
 end
 

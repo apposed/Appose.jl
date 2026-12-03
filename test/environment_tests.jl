@@ -147,7 +147,7 @@ end
     svc = python(env)
     t = wait_for(task(svc, "import sys; sys.prefix"))
     @test realpath(result(t)) == realpath(dir)
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 
     @test_throws BuildException wrap(joinpath(dir, "does-not-exist"))
     mktempdir() do d
@@ -205,7 +205,7 @@ end
                 svc = python(env)
                 t = wait_for(task(svc, "import numpy as np; int(np.arange(5).sum())"))
                 @test result(t) == 10
-                close!(svc; timeout=60)
+                close(svc; timeout=60)
 
                 @test status(conda!(name!(Appose.pixi(), "built"), "python>=3.10", "numpy", "scipy")) == Appose.STALE
                 delete(env)

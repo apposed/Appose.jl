@@ -92,9 +92,9 @@
         wait_for(t)
     end
 
-    @testset "NDArray in and out" begin
+    @testset "ApposeArray in and out" begin
         A = Float32[1 2 3; 4 5 6]
-        nd = NDArray(A)
+        nd = ApposeArray(A)
         t = wait_for(task(svc, """
             a = nd.ndarray()
             a *= 2
@@ -103,7 +103,7 @@
             """; inputs=Dict("nd" => nd)))
         @test t.outputs["shape"] == [3, 2]
         out = t.outputs["out"]
-        @test out isa NDArray
+        @test out isa ApposeArray
         @test array(out) == 2A
 
         t = wait_for(task(svc, """
@@ -131,7 +131,7 @@
         @test s.env_vars["GONE"] === nothing
         @test init!(s, "import numpy") === s
         @test s.init_script == "import numpy"
-        @test_throws ErrorException close!(s) # not started
+        @test_throws ErrorException close(s) # not started
     end
 
     @testset "kill crashes pending tasks" begin
@@ -150,20 +150,20 @@
         @test_throws ErrorException wait_for(task(svc2, "1"))
     end
 
-    @testset "close! with timeout" begin
+    @testset "close with timeout" begin
         svc3 = start_python_service()
         wait_for(task(svc3, "1 + 1"))
-        @test close!(svc3; timeout=30) == 0
+        @test close(svc3; timeout=30) == 0
         @test !is_alive(svc3)
         @test_throws ErrorException wait_for(task(svc3, "1")) # closed for new tasks
 
         svc4 = start_python_service()
         @test_throws Appose.TimeoutError wait_for(svc4, 0.2)
-        close!(svc4; timeout=0) # kills the worker at once
+        close(svc4; timeout=0) # kills the worker at once
         @test !is_alive(svc4)
     end
 
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 end
 
 @testset "Task without a service" begin

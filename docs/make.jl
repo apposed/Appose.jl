@@ -24,4 +24,5 @@ makedocs(;
 deploydocs(;
     repo="github.com/apposed/Appose.jl",
     devbranch="main",
+    push_preview=true, # pull requests get a preview at /previews/PR<number>
 )

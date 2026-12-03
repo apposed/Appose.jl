@@ -1,4 +1,16 @@
 using Appose
+# The names Appose does not export, which the tests use unqualified.
+using Appose: NDArray, is_error, is_finished, RequestType, ResponseType, TaskEvent, is_terminal, set_status!,
+    kill!, is_alive, returncode, worker_info, invalid_lines, error_lines, debug!, init!,
+    env!, syntax!, import_library!, environment, exclusive, PixiTool, pixi_tool!, install!,
+    self_update!, tool_version, is_installed, call, WorkerProxy, ScriptSyntax,
+    PythonSyntax, GroovySyntax, script_syntax, Environment, EnvStatus, BuildException,
+    BuildListener, LazyEnvironment, Builder, PixiBuilder, SimpleBuilder, build, rebuild,
+    status, delete, wrap, activate, pixi, python, groovy, java, service, appose_envs_dir,
+    is_built, add_build_listener!, conda!, pypi!, name!, base!, channels!, flags!,
+    content!, file!, url!, lock_content!, lock_file!, lock_url!, scheme!, bin_paths!,
+    append_system_path!, subscribe_progress!, subscribe_output!, subscribe_error!, bytes,
+    array, dispose!, current_worker
 using Test
 using Random
 using CondaPkg
@@ -78,7 +90,7 @@ end
                 task.outputs["result"] = data
                 """))
             nd = t.outputs["result"]
-            @test nd isa NDArray
+            @test nd isa ApposeArray
             A = array(nd)
             @test size(A) == _size
             @test eltype(A) == T
@@ -86,12 +98,14 @@ end
         end
     end
 
-    close!(svc)
+    close(svc)
 end
 
 
 @testset "Many tasks complete" begin
+    # Without a service, these are driven by hand: queued as if started, then completed.
     tasks = [Appose.Task(nothing, "noop") for _ in 1:50]
+    foreach(t -> Appose.set_status!(t, Appose.QUEUED), tasks)
     @async begin
         for t in shuffle(tasks)
             Appose.set_status!(t, Appose.COMPLETE)
@@ -120,7 +134,14 @@ end
     @test t.uuid != ""
     @test isempty(t.inputs)
     @test isempty(t.outputs)
+    # Nothing can start a task without a service, so waiting on it throws instead of hanging.
+    @test_throws ErrorException Appose.wait_for(t)
+    @test_throws ErrorException wait(t)
+    @test_throws ErrorException fetch(t)
+    @test t.status == Appose.INITIAL
 
+    # Driven by hand, as if started, it can be waited on.
+    Appose.set_status!(t, Appose.QUEUED)
     @async begin
         sleep(0.1)
         Appose.set_status!(t, Appose.COMPLETE)
@@ -131,6 +152,7 @@ end
 
     # Task with failure
     t = Appose.Task(nothing, "#This task fails")
+    Appose.set_status!(t, Appose.QUEUED)
     @async begin
         sleep(0.05)
         t.error = "Task forced to fail."
@@ -145,6 +167,7 @@ end
 include("shm_tests.jl")
 include("service_tests.jl")
 include("syntax_tests.jl")
+include("base_task_tests.jl")
 include("environment_tests.jl")
 include("hello_tests.jl")
 include("exports_tests.jl")

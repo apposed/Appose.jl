@@ -134,5 +134,5 @@ end
         @test isempty(svc.exports) || all(v -> !(v isa Union{Number, String}), values(svc.exports))
     end
 
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 end
