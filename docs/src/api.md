@@ -94,9 +94,12 @@ Appose.BuilderConfig
 ## Services
 
 ```@docs
+Appose.AbstractService
 Service
 start!(::Service)
-close!
+Base.open(::Service)
+Base.isopen(::Service)
+Base.close(::Service)
 kill!
 wait_for(::Service)
 is_alive
@@ -121,6 +124,18 @@ listen!
 wait_for(::Appose.Task)
 result
 cancel!
+@appose
+@python_str
+@groovy_str
+@julia_str
+with_worker
+current_worker
+schedule(::Appose.Task)
+wait(::Appose.Task)
+fetch(::Appose.Task)
+istaskdone(::Appose.Task)
+istaskstarted(::Appose.Task)
+istaskfailed(::Appose.Task)
 Appose.handle_response!
 Appose.crash!
 Appose.lookup_task
@@ -142,7 +157,10 @@ script_syntax
 syntax!
 Appose.syntax_name
 Appose.get_var_script
+Appose.lookup_script
+Appose.result_script
 Appose.put_var_script
+Appose.list_vars_script
 Appose.call_script
 Appose.get_attribute_script
 Appose.get_attributes_script
@@ -151,6 +169,7 @@ Appose.import_library_script
 import_library!
 get_var
 put_var
+Base.getindex(::Service, ::AbstractString)
 call
 proxy
 WorkerProxy
@@ -174,12 +193,15 @@ ResidentWorker
 environment
 exclusive
 release!
+Base.open(::ResidentWorker)
+Base.isopen(::ResidentWorker)
 ```
 
 ## Shared memory
 
 ```@docs
 SharedMemory
+ApposeArray
 NDArray
 bytes
 array

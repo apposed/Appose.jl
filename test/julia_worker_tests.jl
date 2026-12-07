@@ -136,7 +136,7 @@
 
     @testset "shared memory arrays" begin
         A = Float32[1 2 3; 4 5 6]
-        nd = NDArray(A)
+        nd = ApposeArray(A)
         t = run("""
             a = array(nd)
             a .*= 2
@@ -147,7 +147,7 @@
         @test array(nd) == 2A              # changed in place, through shared memory
         @test array(result(t)) == 2A
         t = run("""
-            nd2 = NDArray("int32", [2, 3])
+            nd2 = ApposeArray("int32", [2, 3])
             array(nd2) .= 9
             nd2
             """)
@@ -186,7 +186,7 @@
         @test t.outputs["n"] == 101
     end
 
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
     @test !is_alive(svc)
 end
 
@@ -198,7 +198,7 @@ end
     e = try wait_for(t); nothing catch e; e end
     @test e isa TaskException
     @test occursin("UndefVarError", t.error)
-    close!(svc; timeout=30)
+    close(svc; timeout=30)
 
     # Libraries are not supported by Julia workers.
     @test_throws ArgumentError import_library!(julia_worker(), "m"; source="x = 1")
@@ -207,4 +207,21 @@ end
     @test Appose.script_syntax("julia") isa Appose.JuliaSyntax
     @test Appose.library_suffix(Appose.JuliaSyntax()) == ".jl"
     @test julia_worker(project=nothing).syntax isa Appose.JuliaSyntax
+end
+
+@static if !Sys.iswindows()
+    @testset "julia_worker in an environment" begin
+        mktempdir() do dir
+            mkpath(joinpath(dir, "bin"))
+            # An environment whose julia is this one, by link.
+            symlink(joinpath(Sys.BINDIR, Base.julia_exename()), joinpath(dir, "bin", "julia"))
+            env = wrap(dir)
+            svc = julia_worker(env)
+            @test svc.syntax isa Appose.JuliaSyntax
+            @test result(wait_for(task(svc, "5 + 6"))) == 11
+            @test result(wait_for(task(svc, "Sys.BINDIR"))) == Sys.BINDIR
+            close(svc; timeout=60)
+            @test_throws ArgumentError julia_worker(wrap(mktempdir()))
+        end
+    end
 end

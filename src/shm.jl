@@ -214,11 +214,12 @@ function _dtype_name(::Type{T}) where {T}
 end
 
 """
-    NDArray(dtype, shape; shm=nothing)
-    NDArray(A::AbstractArray)
+    ApposeArray(dtype, shape; shm=nothing)
+    ApposeArray(A::AbstractArray)
 
 A multi-dimensional array of `dtype` elements flattened into
-[`SharedMemory`](@ref), compatible with Appose's `NDArray` in other languages.
+[`SharedMemory`](@ref), compatible with `NDArray` in the other Appose languages.
+The Julia type is named `ApposeArray`; `NDArray` is an alias for it.
 
 `shape` is in C order as in NumPy, so the slowest-varying dimension comes
 first. A Julia array of size `(a, b, c)` therefore has shape `[c, b, a]`, and
@@ -227,29 +228,29 @@ sharing memory with Python involves no copying or transposition.
 Use [`array`](@ref) to get a Julia `Array` viewing the shared memory.
 Passing an `AbstractArray` creates new shared memory and copies the data in.
 """
-struct NDArray
+struct ApposeArray
     dtype::String
     shape::Vector{Int}
     shm::SharedMemory
 end
 
-function NDArray(dtype::AbstractString, shape::AbstractVector{<:Integer};
+function ApposeArray(dtype::AbstractString, shape::AbstractVector{<:Integer};
                  shm::Union{SharedMemory, Nothing}=nothing)
     T = _julia_type(dtype)
     if shm === nothing
         nbytes = max(1, sizeof(T) * prod(shape))
         shm = SharedMemory(create=true, rsize=nbytes)
     end
-    return NDArray(String(dtype), collect(Int, shape), shm)
+    return ApposeArray(String(dtype), collect(Int, shape), shm)
 end
 
-function NDArray(A::AbstractArray{T}) where {T}
-    nd = NDArray(_dtype_name(T), collect(reverse(size(A))))
+function ApposeArray(A::AbstractArray{T}) where {T}
+    nd = ApposeArray(_dtype_name(T), collect(reverse(size(A))))
     copyto!(array(nd), A)
     return nd
 end
 
-# Keeps each NDArray (and so its shared memory mapping) alive for as long as
+# Keeps each ApposeArray (and so its shared memory mapping) alive for as long as
 # any Array created from it by array() is alive: a token per array is rooted
 # here and removed by that array's finalizer.
 # Note: Holding nd in the finalizer closure alone is not enough, because the
@@ -279,13 +280,13 @@ function (r::_OwnerRelease)(A)
 end
 
 """
-    array(nd::NDArray) -> Array
+    array(nd::ApposeArray) -> Array
 
 An `Array` of size `reverse(nd.shape)` viewing the memory of `nd`.
 No data is copied. The array keeps the shared memory mapped for as long
 as it is reachable.
 """
-function array(nd::NDArray)
+function array(nd::ApposeArray)
     T = _julia_type(nd.dtype)
     dims = Tuple(reverse(nd.shape))
     n = prod(dims) * sizeof(T)
@@ -298,10 +299,13 @@ function array(nd::NDArray)
     return A
 end
 
-dispose!(nd::NDArray) = dispose!(nd.shm)
+dispose!(nd::ApposeArray) = dispose!(nd.shm)
 
-Base.show(io::IO, nd::NDArray) =
-    print(io, "NDArray(dtype=\"", nd.dtype, "\", shape=", nd.shape, ", shm=\"", nd.shm.name, "\" (", nd.shm.rsize, "))")
+"The name the other Appose languages give [`ApposeArray`](@ref)."
+const NDArray = ApposeArray
+
+Base.show(io::IO, nd::ApposeArray) =
+    print(io, "ApposeArray(dtype=\"", nd.dtype, "\", shape=", nd.shape, ", shm=\"", nd.shm.name, "\" (", nd.shm.rsize, "))")
 
 ## Wire encoding and decoding of values passed between service and worker.
 
@@ -309,17 +313,20 @@ Base.show(io::IO, nd::NDArray) =
     encode(value, exporter=nothing)
 
 Convert a value into something `JSON.json` can write, representing
-[`SharedMemory`](@ref) and [`NDArray`](@ref) as Appose objects. A value that
+[`SharedMemory`](@ref) and [`ApposeArray`](@ref) as Appose objects. A value that
 JSON cannot represent natively (a function, a module, an arbitrary struct) is
 passed to `exporter`, if there is one, which returns a reference to it.
 """
 encode(x, exporter=nothing) = (exporter === nothing || _json_native(x)) ? x : exporter(x)
+# A service is an AbstractDict of the worker's variables, but passed to the other side it is
+# a connection: export it as a reference, rather than copying the worker's variables.
+encode(x::AbstractService, exporter=nothing) = exporter === nothing ? x : exporter(x)
 encode(x::AbstractDict, exporter=nothing) =
     Dict{String, Any}(string(k) => encode(v, exporter) for (k, v) in x)
 encode(x::Union{AbstractVector, Tuple}, exporter=nothing) = Any[encode(v, exporter) for v in x]
 encode(shm::SharedMemory, exporter=nothing) =
     Dict{String, Any}("appose_type" => "shm", "name" => shm.name, "rsize" => shm.rsize)
-encode(nd::NDArray, exporter=nothing) =
+encode(nd::ApposeArray, exporter=nothing) =
     Dict{String, Any}("appose_type" => "ndarray", "dtype" => nd.dtype,
                       "shape" => nd.shape, "shm" => encode(nd.shm))
 
@@ -331,7 +338,7 @@ _json_native(x) = x isa Union{Nothing, Missing, Bool, Number, AbstractString, Sy
     decode(value, context=nothing)
 
 Inverse of [`encode`](@ref): replace Appose objects in parsed JSON with
-[`SharedMemory`](@ref) and [`NDArray`](@ref). With a `context`, a reference to
+[`SharedMemory`](@ref) and [`ApposeArray`](@ref). With a `context`, a reference to
 an object that the other side exported is resolved too: for a [`Service`](@ref),
 a reference to one of its exports becomes that object again, and a reference to
 an object in the worker becomes a [`proxy`](@ref) of it (when the service has a
@@ -344,7 +351,7 @@ function decode(x::AbstractDict, context=nothing)
     if atype == "shm"
         return SharedMemory(name=x["name"], rsize=x["rsize"])
     elseif atype == "ndarray"
-        return NDArray(x["dtype"], collect(Int, x["shape"]); shm=decode(x["shm"]))
+        return ApposeArray(x["dtype"], collect(Int, x["shape"]); shm=decode(x["shm"]))
     elseif atype == "service_object" && _resolves_service_objects(context)
         return _service_object(context, x["var_name"])
     elseif atype == "worker_object" && _resolves_worker_objects(context)

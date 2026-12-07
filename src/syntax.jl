@@ -9,7 +9,7 @@
 
 Strategy type for generating the scripts a [`Service`](@ref) sends to a worker.
 Subtypes implement [`syntax_name`](@ref), [`get_var_script`](@ref),
-[`put_var_script`](@ref), [`call_script`](@ref), [`get_attribute_script`](@ref)
+[`put_var_script`](@ref), [`list_vars_script`](@ref), [`call_script`](@ref), [`get_attribute_script`](@ref)
 [`get_attributes_script`](@ref), [`library_suffix`](@ref) and
 [`import_library_script`](@ref).
 """
@@ -17,6 +17,44 @@ abstract type ScriptSyntax end
 
 "The name of a script syntax, e.g. `\"python\"` or `\"groovy\"`."
 function syntax_name end
+
+"""
+A script expression evaluating to a list of the names of the variables exported
+by the worker (not including Appose's own internal ones). Throws `ArgumentError`
+if the syntax cannot list them.
+"""
+function list_vars_script end
+
+"""
+    result_script(syntax, expression)
+
+A script that evaluates `expression` and returns its value as the task's `result`, however
+the worker treats values of that kind. The default returns the value as it is; the Python and
+Julia workers would take a dictionary as the task's outputs, so their syntaxes wrap the value.
+Applied to the scripts of [`get_var_script`](@ref), [`call_script`](@ref) and
+[`get_attribute_script`](@ref) where their results are read.
+"""
+result_script(::ScriptSyntax, expr) = expr
+
+"""
+    lookup_script(syntax, name, fetch=true)
+
+A script that looks up the exported variable or dotted path `name` (such as
+`"counter.total"`) in the worker's exports (the names [`list_vars_script`](@ref) lists,
+not builtins or other names a script could see), and reports what it found through the task's outputs:
+the value as `result` (or `true` if `fetch` is false, so that the value is not sent back),
+or `_appose_missing => true` if the variable, or an attribute along the path, does not
+exist. Any other error, such as one raised by a property getter that does exist, fails the
+task. The names are passed as string literals, not code. Used by `get`, `haskey`, `get!`
+and `getindex` on a service; a syntax defines the three-argument method, and without it
+they throw `ArgumentError`.
+"""
+lookup_script(syn::ScriptSyntax, name) = lookup_script(syn, name, true)
+lookup_script(syn::ScriptSyntax, name, fetch::Bool) =
+    throw(ArgumentError("Looking up variables is not supported for $(syntax_name(syn)) workers"))
+
+# The components of a dotted path such as "counter.total".
+_path(name) = String.(split(name, '.'))
 
 "A script expression retrieving the value of an exported variable."
 function get_var_script end
@@ -55,16 +93,82 @@ struct GroovySyntax <: ScriptSyntax end
 
 syntax_name(::PythonSyntax) = "python"
 get_var_script(::PythonSyntax, name) = String(name)
+# The final dict literal keeps a value that is itself a dict whole, since the Python worker
+# takes a final dict as the task's outputs.
+result_script(::PythonSyntax, expr) = "{'result': $expr}"
+# An AttributeError says the attribute is missing only if it is about this attribute of this
+# object (Python 3.10+ sets name and obj), and dir() does not list the attribute. Python
+# fills in name and obj from the outer lookup when a getter raises a bare AttributeError, so
+# the dir() check is what tells a failing property from a missing one. Anything else, such
+# as an error inside a property getter, propagates.
+function lookup_script(::PythonSyntax, name, fetch::Bool)
+    root, attrs = Iterators.peel(_path(name))
+    return """
+        _appose_x = $_PY_EXPORTS
+        _appose_found = $(_quote(root)) in _appose_x
+        if _appose_found:
+            _appose_v = _appose_x[$(_quote(root))]
+        for _appose_a in [$(join(_quote.(attrs), ", "))]:
+            if not _appose_found:
+                break
+            try:
+                _appose_v = getattr(_appose_v, _appose_a)
+            except AttributeError as _appose_e:
+                _appose_n = getattr(_appose_e, 'name', None)
+                if _appose_n is not None and (_appose_n != _appose_a or _appose_e.obj is not _appose_v):
+                    raise
+                if _appose_a in dir(_appose_v):
+                    raise
+                _appose_found = False
+        if _appose_found:
+            task.outputs['result'] = $(fetch ? "_appose_v" : "True")
+        else:
+            task.outputs['_appose_missing'] = True
+        """
+end
 put_var_script(::PythonSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+# The worker's exports: `exports` in appose-python up to 0.12, `_exports` after. Chosen by
+# hasattr, since an empty dict is falsy.
+const _PY_EXPORTS = "(task._worker.exports if hasattr(task._worker, 'exports') else task._worker._exports)"
+
+# list() snapshots the exports in one C-level copy (atomic under the GIL, and done under the
+# dict's lock in free-threaded builds), so a task exporting concurrently cannot change the
+# mapping while the comprehension filters it.
+list_vars_script(::PythonSyntax) =
+    "[k for k in list($_PY_EXPORTS) if not k.startswith('_appose_')]"
 call_script(::PythonSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::PythonSyntax, obj, attr) = "$obj.$attr"
 get_attributes_script(::PythonSyntax, obj) = "dir($obj)"
 
 syntax_name(::GroovySyntax) = "groovy"
 get_var_script(::GroovySyntax, name) = String(name)
+# Untested: written against Groovy's Binding and MissingPropertyException APIs. The binding
+# also holds the task's inputs and `task` itself, so unlike the Python and Julia lookups this
+# one is not limited to exported variables.
+function lookup_script(::GroovySyntax, name, fetch::Bool)
+    root, attrs = Iterators.peel(_path(name))
+    return """
+        def _apposeFound = binding.hasVariable($(_quote(root)))
+        def _apposeV = _apposeFound ? binding.getVariable($(_quote(root))) : null
+        for (_apposeA in [$(join(_quote.(attrs), ", "))]) {
+            if (!_apposeFound) break
+            try {
+                _apposeV = _apposeV."\${_apposeA}"
+            } catch (groovy.lang.MissingPropertyException e) {
+                if (e.property != _apposeA || (_apposeV != null && e.type != _apposeV.getClass())) throw e
+                _apposeFound = false
+            }
+        }
+        if (_apposeFound) task.outputs['result'] = $(fetch ? "_apposeV" : "true")
+        else task.outputs['_appose_missing'] = true
+        null
+        """
+end
 put_var_script(::GroovySyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export([$name: $name])"
+list_vars_script(::GroovySyntax) =
+    throw(ArgumentError("Listing variables is not supported for Groovy workers"))
 call_script(::GroovySyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::GroovySyntax, obj, attr) =
     "try { $obj.$attr } catch (groovy.lang.MissingPropertyException e) { $obj.&$attr }"
@@ -109,9 +213,41 @@ end
 struct JuliaSyntax <: ScriptSyntax end
 
 syntax_name(::JuliaSyntax) = "julia"
+# A Julia worker takes a final Dict as the task's outputs, so a value that is a Dict is
+# returned under "result", which keeps it whole.
+result_script(::JuliaSyntax, expr) = "Dict(\"result\" => $expr)"
+# A failed getproperty says the property is missing only if hasproperty agrees; otherwise
+# the error came from computing a property that exists, and propagates.
+function lookup_script(::JuliaSyntax, name, fetch::Bool)
+    root, attrs = Iterators.peel(_path(name))
+    syms = join(("Symbol($(repr(a)))" for a in attrs), ", ")
+    return """
+        let w = task.worker
+            found, v = lock(w.lock) do
+                haskey(w.exports, $(repr(root))) ? (true, w.exports[$(repr(root))]) : (false, nothing)
+            end
+            for a in Symbol[$syms]
+                found || break
+                try
+                    v = getproperty(v, a)
+                catch
+                    hasproperty(v, a) && rethrow()
+                    found = false
+                end
+            end
+            found ? (task.outputs["result"] = $(fetch ? "v" : "true")) : (task.outputs["_appose_missing"] = true)
+            nothing
+        end
+        """
+end
+
 get_var_script(::JuliaSyntax, name) = String(name)
 put_var_script(::JuliaSyntax, name, value_var_name) =
     "$name = $value_var_name\ntask.export($name=$name)"
+list_vars_script(::JuliaSyntax) =
+    "lock(task.worker.lock) do\n" *
+    "    String[k for k in keys(task.worker.exports) if !startswith(k, \"_appose_\")]\n" *
+    "end"
 call_script(::JuliaSyntax, fn, arg_var_names) = "$fn($(join(arg_var_names, ", ")))"
 get_attribute_script(::JuliaSyntax, obj, attr) = "$obj.$attr"
 get_attributes_script(::JuliaSyntax, obj) = "String[string(n) for n in propertynames($obj)]"
@@ -167,7 +303,7 @@ must have been exported with `task.export`, or set with [`put_var`](@ref).
 """
 function get_var(svc::Service, name::AbstractString)
     syn = _require_syntax(svc)
-    return result(wait_for(task(svc, get_var_script(syn, name))))
+    return result(wait_for(task(svc, result_script(syn, get_var_script(syn, name)))))
 end
 
 """
@@ -180,6 +316,84 @@ function put_var(svc::Service, name::AbstractString, value)
     syn = _require_syntax(svc)
     wait_for(task(svc, put_var_script(syn, name, "_value"); inputs=Dict("_value" => value)))
     return nothing
+end
+
+## Dictionary interface to the worker's exported variables
+
+"""
+    svc[name]
+    svc[name] = value
+    haskey(svc, name)
+    get(svc, name, default)
+    get!(svc, name, default)
+    keys(svc), length(svc), iterate(svc)
+
+A service is an `AbstractDict{String, Any}` over the variables exported by the
+worker: those set with [`put_var`](@ref) or `svc[name] = value`, or exported by
+tasks with `task.export`. Reading and writing are [`get_var`](@ref) and
+[`put_var`](@ref). Each operation is a task, so it takes a round trip to the
+worker, and iterating fetches every value.
+
+`svc[name]` throws a `KeyError` if the worker has no such variable. `name` may be a
+dotted path such as `"counter.total"`: `get`, `haskey`, `get!` and `svc[name]` treat it as
+missing only when the variable, or an attribute along the path, does not exist. An error
+raised while computing a value that does exist, such as from a property getter, is
+rethrown as a [`TaskException`](@ref), as are crashes and cancelations. Listing the
+variables needs a syntax that supports it (Python and Julia do, Groovy does not), and a
+name is only listed if it was exported rather than just assigned in a script. There is no
+`delete!`.
+"""
+function Base.getindex(svc::Service, name::AbstractString)
+    found, v = _lookup(svc, name)
+    found || throw(KeyError(name))
+    return v
+end
+Base.setindex!(svc::Service, value, name::AbstractString) = (put_var(svc, name, value); svc)
+
+# (found, value) for the variable or dotted path `name`; see lookup_script. With
+# fetch=false the value is not sent back, and is `true` when found.
+function _lookup(svc::Service, name::AbstractString; fetch::Bool=true)
+    syn = _require_syntax(svc)
+    t = wait_for(task(svc, lookup_script(syn, name, fetch)))
+    get(t.outputs, "_appose_missing", false) === true && return (false, nothing)
+    return (true, result(t))
+end
+
+function Base.get(svc::Service, name::AbstractString, default)
+    found, v = _lookup(svc, name)
+    return found ? v : default
+end
+function Base.get(f::Base.Callable, svc::Service, name::AbstractString)
+    found, v = _lookup(svc, name)
+    return found ? v : f()
+end
+# Does not send the value back, though a property at the end of a dotted path is still
+# computed, so that a failing getter propagates as it does from get.
+Base.haskey(svc::Service, name::AbstractString) = first(_lookup(svc, name; fetch=false))
+function Base.get!(svc::Service, name::AbstractString, default)
+    found, v = _lookup(svc, name)
+    found && return v
+    svc[name] = default
+    return default
+end
+function Base.get!(f::Base.Callable, svc::Service, name::AbstractString)
+    found, v = _lookup(svc, name)
+    found && return v
+    return svc[name] = f()
+end
+
+function Base.keys(svc::Service)
+    syn = _require_syntax(svc)
+    names = result(wait_for(task(svc, list_vars_script(syn))))
+    return sort!(String[string(n) for n in names])
+end
+Base.length(svc::Service) = length(keys(svc))
+Base.isempty(svc::Service) = isempty(keys(svc))
+
+function Base.iterate(svc::Service, state=(keys(svc), 1))
+    names, i = state
+    i > length(names) && return nothing
+    return (names[i] => get_var(svc, names[i]), (names, i + 1))
 end
 
 """
@@ -197,7 +411,7 @@ function call(svc::Service, fn::AbstractString, args...)
         inputs[name] = arg
         push!(names, name)
     end
-    return result(wait_for(task(svc, call_script(syn, fn, names); inputs)))
+    return result(wait_for(task(svc, result_script(syn, call_script(syn, fn, names)); inputs)))
 end
 
 ## Libraries

@@ -13,25 +13,42 @@ The steps for using Appose are:
 """
 module Appose
 
-# We don't export Task, because that collides with Base.Task. Reference Appose.Task instead.
+# Only the everyday API is exported; the rest is reached as Appose.name. In particular,
+# we don't export Task, because that collides with Base.Task: use Appose.Task.
 export TaskStatus, INITIAL, QUEUED, RUNNING, COMPLETE, CANCELED, FAILED, CRASHED,
-       is_error, is_finished,
-       RequestType, ResponseType, TaskEvent, TaskException, is_terminal,
-       Service, task, start!, listen!, wait_for, cancel!, result, set_status!,
-       close!, kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
-       debug!, init!, env!, syntax!, import_library!, ResidentWorker, environment, exclusive, release!, julia_worker,
-       PixiTool, pixi_tool!, install!, self_update!, tool_version, is_installed, get_var, put_var, call, proxy, WorkerProxy,
-       ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
-       Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
-       Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap, activate,
-       pixi, python, groovy, java, service, appose_envs_dir, is_built, add_build_listener!,
-       conda!, pypi!, name!, base!, channels!, flags!, content!, file!, url!,
-       lock_content!, lock_file!, lock_url!, scheme!, bin_paths!, append_system_path!,
-       subscribe_progress!, subscribe_output!, subscribe_error!,
-       SharedMemory, NDArray, bytes, array, dispose!
+       TaskException, Service, task, start!, listen!, wait_for, cancel!, result,
+       get_var, put_var, proxy, julia_worker, ResidentWorker, release!,
+       SharedMemory, ApposeArray,
+       @appose, @python_str, @groovy_str, @julia_str, with_worker
+
+# The rest of the supported API is public, though not exported (Julia 1.11+). The
+# `public` keyword is a syntax error before 1.11, hence the eval.
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Meta.parse("""
+        public NDArray, is_finished, is_error, TaskEvent, ResponseType, current_worker,
+               kill!, is_alive, returncode, worker_info, invalid_lines, error_lines,
+               debug!, init!, env!, syntax!, import_library!, call, WorkerProxy,
+               ScriptSyntax, PythonSyntax, GroovySyntax, script_syntax,
+               environment, exclusive, PixiTool, pixi_tool!, install!, self_update!,
+               tool_version, is_installed,
+               Environment, EnvStatus, BuildException, BuildListener, LazyEnvironment,
+               Builder, PixiBuilder, SimpleBuilder, build, rebuild, status, delete, wrap,
+               activate, pixi, python, groovy, java, service, appose_envs_dir, is_built,
+               add_build_listener!, conda!, pypi!, name!, base!, channels!, flags!,
+               content!, file!, url!, lock_content!, lock_file!, lock_url!, scheme!,
+               bin_paths!, append_system_path!, subscribe_progress!, subscribe_output!,
+               subscribe_error!, bytes, array, dispose!,
+               AbstractService, Task, JuliaSyntax, ProxyMember, TimeoutError, run_worker,
+               RequestType, is_terminal, APPOSE_VERSION, exit_timeout,
+               syntax_name, get_var_script, lookup_script, result_script, put_var_script,
+               list_vars_script, call_script, get_attribute_script, get_attributes_script,
+               library_suffix, import_library_script
+        """))
+end
 
 using JSON
 using UUIDs
+using ScopedValues
 using Mmap
 using Downloads
 using SHA: sha256
@@ -42,6 +59,7 @@ include("shm.jl")
 include("service.jl")
 include("syntax.jl")
 include("proxy.jl")
+include("base_task.jl")
 include("scheme.jl")
 include("environment.jl")
 include("tool.jl")

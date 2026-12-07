@@ -125,6 +125,9 @@ end
 Base.show(io::IO, svc::Service) =
     print(io, "Appose.Service(id=", svc.service_id, ", ",
           svc.process === nothing ? "not started" : (is_alive(svc) ? "running" : "exited"), ")")
+# Without this, the REPL would display a service as a dictionary: listing and fetching every
+# variable, and starting the worker to do so.
+Base.show(io::IO, ::MIME"text/plain", svc::AbstractService) = show(io, svc)
 
 ## Debugging
 
@@ -219,7 +222,7 @@ function _shutdown_services()
     end
     for svc in svcs
         try
-            is_alive(svc) && close!(svc; timeout=exit_timeout[])
+            is_alive(svc) && close(svc; timeout=exit_timeout[])
         catch
         end
     end
@@ -268,6 +271,42 @@ function start!(svc::Service)
     return svc
 end
 
+"""
+    open(svc::Service) -> Service
+    open(f, svc::Service; timeout=nothing)
+
+Launch the worker process, as [`start!`](@ref) does, and return `svc`. With a
+function, call `f(svc)`, then [`close`](@ref) the service, even if `f` throws, and
+return `f`'s result:
+
+```julia
+open(julia_worker()) do svc
+    fetch(task(svc, "5 + 6"))
+end
+```
+
+`timeout` is passed to `close`, so that the worker is killed if it has not exited
+by then. Without a `timeout`, the worker is left to finish its pending tasks and
+exit by itself.
+"""
+Base.open(svc::Service) = start!(svc)
+function Base.open(f::Function, svc::Service; timeout::Union{Real, Nothing}=nothing)
+    start!(svc)
+    try
+        return f(svc)
+    finally
+        close(svc; timeout)
+    end
+end
+
+"""
+    isopen(svc::Service) -> Bool
+
+Whether the worker process is running, the same as [`is_alive`](@ref).
+It is `false` for a service not yet opened.
+"""
+Base.isopen(svc::Service) = is_alive(svc)
+
 _require_process(svc::Service) =
     svc.process === nothing && error("Service has not been started")
 
@@ -299,7 +338,7 @@ invalid_lines(svc::Service) = svc.invalid_lines
 error_lines(svc::Service) = svc.error_lines
 
 """
-    close!(svc::Service; timeout=nothing)
+    close(svc::Service; timeout=nothing)
 
 Close the worker's input stream so it shuts down: the worker finishes
 pending tasks, then exits. The stream closes only once tasks already started
@@ -310,7 +349,7 @@ immediately. With one, waits up to that many seconds for the worker to exit,
 kills it ([`kill!`](@ref)) if it has not, and returns the exit code.
 A timeout of zero kills the worker at once.
 """
-function close!(svc::Service; timeout::Union{Real, Nothing}=nothing)
+function Base.close(svc::Service; timeout::Union{Real, Nothing}=nothing)
     _require_process(svc)
     svc.closing = true
     _close_if_idle(svc)
@@ -378,7 +417,7 @@ end
 
 Force the worker process, and everything it launched, to shut down.
 Pending tasks are interrupted and report `CRASHED`. To shut down gently,
-letting pending tasks finish, use [`close!`](@ref).
+letting pending tasks finish, use [`close`](@ref Base.close(::Appose.Service)).
 """
 function kill!(svc::Service)
     _require_process(svc)
@@ -548,9 +587,13 @@ function _get_attribute(obj, name::AbstractString)
     obj isa AbstractDict && haskey(obj, name) && return obj[name]
     return getproperty(obj, Symbol(name))
 end
+# A service is an AbstractDict over its worker's variables, but a reference to one exposes
+# its own properties, without contacting that worker.
+_get_attribute(obj::AbstractService, name::AbstractString) = getproperty(obj, Symbol(name))
 
 _attribute_names(obj::AbstractDict) = String[string(k) for k in keys(obj)]
 _attribute_names(obj) = String[string(n) for n in propertynames(obj)]
+_attribute_names(obj::AbstractService) = String[string(n) for n in propertynames(obj)]
 
 # Perform an operation the worker requested on an exported object, and send
 # the outcome back to the worker as a REPLY.
@@ -663,18 +706,33 @@ end
 ## Task operations
 
 """
-    task(svc, script; inputs=Dict(), queue=nothing) -> Appose.Task
+    task(svc, script; queue=nothing, inputs=Dict(), name=value...) -> Appose.Task
 
-Create a task that passes `script` to the worker for execution. `inputs` are
-fed into the script as variables. Pass `queue="main"` to run the task on the
-worker's main thread. The service is started if needed. Call [`start!`](@ref)
-or [`wait_for`](@ref) to run it.
+Create a task that passes `script` to the worker for execution. Keyword
+arguments are fed into the script as variables, so
+`task(svc, "a + b"; a=2, b=3)` computes 5. Pass `queue="main"` to run the task
+on the worker's main thread. The service is started if needed. Call
+[`start!`](@ref) or [`wait_for`](@ref) to run it.
+
+`queue` is the only keyword with a meaning of its own; all others are inputs. For
+an input named `queue`, or whose name is not a valid Julia keyword, or to pass
+inputs you already hold in a dictionary, give `inputs`, a dictionary of names
+to values, which is merged in. Naming an input in both `inputs` and as a keyword
+is an `ArgumentError`.
 """
 function task(svc::Service, script::AbstractString;
+              queue::Union{AbstractString, Nothing} = nothing,
               inputs::AbstractDict = Dict{String, Any}(),
-              queue::Union{AbstractString, Nothing} = nothing)
+              named_inputs...)
+    all_inputs = Dict{String, Any}(string(k) => v for (k, v) in inputs)
+    for (k, v) in named_inputs
+        key = string(k)
+        haskey(all_inputs, key) &&
+            throw(ArgumentError("Input $key is given both in `inputs` and as a keyword"))
+        all_inputs[key] = v
+    end
     start!(svc)
-    return Task(svc, script; inputs, queue)
+    return Task(svc, script; inputs=all_inputs, queue)
 end
 
 function _request(t::Task, request_type::RequestType, args::AbstractDict)
@@ -763,7 +821,9 @@ or crashes.
 """
 function wait_for(t::Task)::Task
     lock(t.cv) do
-        if t.status == INITIAL && t.service !== nothing
+        if t.status == INITIAL
+            # Nothing else could ever start a task without a service, so do not wait for it.
+            t.service === nothing && error("Task has no service")
             start!(t)
         end
         while !is_finished(t.status)

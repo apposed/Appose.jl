@@ -17,9 +17,10 @@ using JSON
     dispose!(shm)
 end
 
-@testset "NDArray" begin
+@testset "ApposeArray" begin
+    @test NDArray === ApposeArray   # the other languages' name
     A = Float32[1 2 3; 4 5 6]
-    nd = NDArray(A)
+    nd = ApposeArray(A)
     @test nd.dtype == "float32"
     @test nd.shape == [3, 2] # C order: reverse of Julia's size
     B = array(nd)
@@ -34,22 +35,22 @@ end
 
     for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64,
               Float16, Float32, Float64, ComplexF32, ComplexF64, Bool)
-        x = NDArray(zeros(T, 2, 3, 4))
+        x = ApposeArray(zeros(T, 2, 3, 4))
         @test size(array(x)) == (2, 3, 4)
         @test eltype(array(x)) == T
         dispose!(x)
     end
 
-    @test_throws ArgumentError NDArray("nonsense", [2])
-    @test_throws ArgumentError NDArray(["a" "b"])
+    @test_throws ArgumentError ApposeArray("nonsense", [2])
+    @test_throws ArgumentError ApposeArray(["a" "b"])
 
-    nd2 = NDArray("int32", [2, 3])
+    nd2 = ApposeArray("int32", [2, 3])
     @test size(array(nd2)) == (3, 2)
     dispose!(nd); dispose!(nd2)
 end
 
 @testset "Wire encoding" begin
-    nd = NDArray(Int16[1 2; 3 4])
+    nd = ApposeArray(Int16[1 2; 3 4])
     msg = Dict("a" => 1, "nd" => nd, "list" => [nd.shm, "x"])
     json = JSON.json(Appose.encode(msg))
     parsed = JSON.parse(json; dicttype=Dict{String, Any})
@@ -58,7 +59,7 @@ end
 
     back = Appose.decode(parsed)
     @test back["a"] == 1
-    @test back["nd"] isa NDArray
+    @test back["nd"] isa ApposeArray
     @test back["nd"].dtype == "int16"
     @test back["nd"].shape == nd.shape
     @test array(back["nd"]) == array(nd)
@@ -82,7 +83,7 @@ end
 
 function _fill_fresh_views(n)
     # Arrays with equal contents must each keep their own shared memory mapped.
-    views = [array(NDArray("float64", [1000])) for _ in 1:n]
+    views = [array(ApposeArray("float64", [1000])) for _ in 1:n]
     GC.gc(); GC.gc()
     for (i, v) in enumerate(views)
         v .= i
@@ -91,10 +92,10 @@ function _fill_fresh_views(n)
     return all(all(==(i), v) for (i, v) in enumerate(views))
 end
 
-@testset "array() keeps its NDArray alive" begin
+@testset "array() keeps its ApposeArray alive" begin
     owners_before = length(Appose._ARRAY_OWNERS)
     @test _fill_fresh_views(8)
-    # Once the arrays are gone, their NDArrays are released.
+    # Once the arrays are gone, their ApposeArrays are released.
     GC.gc(); GC.gc()
     @test length(Appose._ARRAY_OWNERS) <= owners_before
 end

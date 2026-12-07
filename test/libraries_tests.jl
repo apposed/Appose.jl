@@ -73,7 +73,7 @@ library_service() = syntax!(Service(pwd(), [CondaPkg.which("python"), "-c", LIBR
         @test pkg[2] == Dict("__init__.py" => "", "sub/mod.py" => "y = 1")
         @test pkg[3] == "<appose>/mypkg"
         @test pkg[4] == true
-        close!(svc; timeout=30)
+        close(svc; timeout=30)
         @test all(!isfile, svc.temp_files)
     end
 
@@ -83,7 +83,7 @@ library_service() = syntax!(Service(pwd(), [CondaPkg.which("python"), "-c", LIBR
         import_library!(svc, "later"; source="z = 3") # blocks until registered
         t = wait_for(task(svc, """outputs["names"] = [r[0] for r in registered]"""))
         @test t.outputs["names"] == ["later"]
-        close!(svc; timeout=30)
+        close(svc; timeout=30)
     end
 
     @testset "from a file and a directory" begin
@@ -107,7 +107,7 @@ library_service() = syntax!(Service(pwd(), [CondaPkg.which("python"), "-c", LIBR
             @test single[4] == false
             @test package[2] == Dict("__init__.py" => "", "sub/deep.py" => "d = 1\n")
             @test package[4] == true
-            close!(svc; timeout=30)
+            close(svc; timeout=30)
         end
     end
 end
@@ -163,7 +163,7 @@ end
         @test is_built(lazy)
         release!(worker); kill!(worker) # no-ops when there is no worker
         @test result(wait_for(task(worker, "8"))) == 8
-        close!(worker)
+        close(worker)
         @test !is_alive(worker)
     end
 
