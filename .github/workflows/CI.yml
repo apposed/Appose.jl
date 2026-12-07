@@ -31,6 +31,17 @@ jobs:
           - windows-latest
         arch:
           - x64
+        include:
+          # setup-julia v3 rejects x64 on Apple Silicon runners
+          - os: macOS-latest
+            arch: aarch64
+            version: 'lts'
+          - os: macOS-latest
+            arch: aarch64
+            version: '1'
+        exclude:
+          - os: macOS-latest
+            arch: x64
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
